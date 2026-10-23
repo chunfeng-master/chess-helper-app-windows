@@ -11,3 +11,8 @@ avatar and account information excluded:
 Ground truth for the two positive cases is enumerated in `test_replay_and_turns.py`.
 The tests use the shipped TT ONNX model, not mocked recognition output.
 These images cover the supplied skin only; they are not a claim about all TT/JJ skins.
+
+# JJ 回归素材
+
+`jj_start.png`、`jj_selected.png` 来自用户提供的 2026-10-23 截图，仅裁剪棋盘区域，
+用于红上黑下、选中光圈和不同缩放比例的识别回归。

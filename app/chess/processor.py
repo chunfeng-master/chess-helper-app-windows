@@ -95,6 +95,18 @@ class ChessProcess:
                 logger.bind(event="recognition-status").info(reason)
             return
         session.advice_suspended = False
+        if session.pending_turn is not None:
+            pending_board, ours = session.pending_turn
+            session.pending_turn = None
+            if pending_board == session.board:
+                session.our_turn = ours
+                session.anchor_fen, _ = utils.convert_array_to_fen(session.board, self.checker.is_red)
+                session.anchor_red = self.checker.is_red if ours else not self.checker.is_red
+                session.moves = []
+                session.analysis_requested = False
+                # The fresh anchor is already the destination position.
+                observation.step = {}
+                observation.reason = session.turn_text()
         if observation.changed or observation.recovered:
             self.context.invalidate_analysis()
             self._clear_advice()
@@ -118,8 +130,14 @@ class ChessProcess:
         with self.context.pipeline_lock:
             session = self.context.session
             if not session.ready or session.board is None:
-                self.publish(MessageType.STATUS, "请等棋盘识别完成后再确认轮次")
+                board = session.candidate if session.candidate is not None else session.board
+                if board is None:
+                    self.publish(MessageType.STATUS, "尚无可确认的棋盘，请等待棋子显示")
+                    return
+                session.pending_turn = ([row[:] for row in board], bool(ours))
+                self.publish(MessageType.STATUS, "已记录轮次，待同一局面识别稳定后生效")
                 return
+            session.pending_turn = None
             self.context.invalidate_analysis()
             self._clear_advice()
             session.our_turn = bool(ours)

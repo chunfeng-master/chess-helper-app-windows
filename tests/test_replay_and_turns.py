@@ -139,6 +139,51 @@ class TurnAndCallbackTests(unittest.TestCase):
         self.proc.request_alternative_move()
         self.assertFalse(self.engine.calls)
 
+    def test_confirmation_during_bad_frame_is_applied_only_after_recovery(self):
+        board = [list(row) for row in EXPECTED_309.split('/')]
+        self.feed(board)
+        self.feed(board)
+        self.ctx.session.invalidate('selection ring')
+        self.proc.confirm_turn(False)
+        self.assertIsNotNone(self.ctx.session.pending_turn)
+        self.assertFalse(self.engine.calls)
+        self.feed(board)
+        self.assertFalse(self.ctx.session.ready)
+        self.feed(board)
+        self.assertFalse(self.ctx.session.our_turn)
+        self.assertIsNone(self.ctx.session.pending_turn)
+        for _ in range(3):
+            self.ctx.session.invalidate('animation')
+            self.feed(board)
+            self.feed(board)
+            self.assertFalse(self.ctx.session.our_turn)
+        self.assertFalse(self.engine.calls)
+
+    def test_pending_turn_does_not_apply_to_different_position(self):
+        board = [list(row) for row in EXPECTED_310.split('/')]
+        self.feed(board)
+        self.proc.confirm_turn(True)
+        self.assertIsNotNone(self.ctx.session.pending_turn)
+        board[6][4], board[6][3] = '-', 'r'
+        self.feed(board)
+        self.feed(board)
+        self.assertIsNone(self.ctx.session.pending_turn)
+        self.assertIsNone(self.ctx.session.our_turn)
+        self.assertFalse(self.engine.calls)
+
+    def test_pending_our_turn_waits_for_two_frames_before_engine(self):
+        board = [list(row) for row in EXPECTED_310.split('/')]
+        self.feed(board)
+        self.feed(board)
+        self.ctx.session.invalidate('animation')
+        self.proc.confirm_turn(True)
+        self.feed(board)
+        self.assertFalse(self.engine.calls)
+        self.feed(board)
+        self.assertTrue(self.engine.started.wait(1))
+        self.assertTrue(self.ctx.session.our_turn)
+        self.assertEqual(self.engine.calls[0][2]['moves'], '')
+
     def test_black_frame_cancels_old_advice_but_does_not_clear_pieces(self):
         self.start_board()
         with self.ctx.pipeline_lock:

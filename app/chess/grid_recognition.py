@@ -154,7 +154,12 @@ class GridClassifier:
             self.geometry = key
         # Refit each frame; retry after animations instead of locking in a bad fit.
         xx, yy, supported = calibrate_grid(image, xs, ys)
-        if supported and self.coords != (xx, yy):
+        # Edge highlights can move the fitted line by 1-2 normalized pixels.
+        # Do not churn all 90 crops/cache entries on this subpixel source jitter.
+        jitter = (self.coords is not None and
+                  max(abs(a - b) for old, new in zip(self.coords, (xx, yy))
+                      for a, b in zip(old, new)) <= 2)
+        if supported and self.coords != (xx, yy) and not jitter:
             self.cache.clear()
             self.coords = xx, yy
         if self.coords is None:
@@ -202,7 +207,9 @@ class GridClassifier:
         retry_positions = [(r, c, digest) for r, c, digest in positions
                            if decode_square(distributions[r, c], r, c, red_bottom)[2]]
         refined = 0
-        if raw.shape[1] < 360 and 0 < len(retry_positions) <= 16:
+        # JJ selection rings/shadows also affect full-size boards. Keep the
+        # same strict multi-crop agreement, not a lower confidence threshold.
+        if (raw.shape[1] < 360 or platform == 'JJ') and 0 < len(retry_positions) <= 16:
             retry_crops = []
             offset = max(2, round(radius * .08))
             offsets = ((0, 0), (-offset, 0), (offset, 0), (0, -offset), (0, offset))

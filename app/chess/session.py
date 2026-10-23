@@ -27,6 +27,9 @@ class BoardSession:
         self.analysis_requested = False
         self.advice_suspended = False
         self.last_status = None
+        # A click during a transient bad frame is bound to this exact position,
+        # never permission to analyze an unseen/new position.
+        self.pending_turn = None
 
     def invalidate(self, reason):
         self.candidate = None
