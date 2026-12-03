@@ -30,6 +30,7 @@ class BoardSession:
         # A click during a transient bad frame is bound to this exact position,
         # never permission to analyze an unseen/new position.
         self.pending_turn = None
+        self.ponder = None
 
     def invalidate(self, reason):
         self.candidate = None

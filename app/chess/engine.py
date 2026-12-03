@@ -126,6 +126,7 @@ class ChessEngine:
         
         self._send_command(f'setoption name Threads value {self.threads}')
         self._send_command(f'setoption name Hash value {self.hash_size}')
+        self._send_command('setoption name Ponder value true')
         time.sleep(0.2)
         
         self._send_command('isready')
@@ -224,14 +225,15 @@ class ChessEngine:
                 cmd += f" moves {moves}"
         self._send_command(cmd)
 
-    def _go(self, param: str, value: str, is_current=None) -> Tuple[List[str], str, List[dict]]:
+    def _go(self, param: str, value: str, is_current=None, ponder_hit=None) -> Tuple[List[str], str, List[dict]]:
         """
         发送go命令和读取结果
         """
-        self._send_command(f"go {param} {value}")
-        return self._read_output_with_timeout(30, is_current)
+        prefix = "go ponder" if ponder_hit is not None else "go"
+        self._send_command(f"{prefix} {param} {value}")
+        return self._read_output_with_timeout(30, is_current, ponder_hit)
 
-    def get_bestmove(self, fen: str, side: bool, display_callback: Optional[Callable] = None, *, use_startpos: bool = True, is_newgame: bool = False, moves: Optional[str] = None, multipv: int = 1, is_current=None) -> Tuple[str, str, List[str]]:
+    def get_bestmove(self, fen: str, side: bool, display_callback: Optional[Callable] = None, *, use_startpos: bool = True, is_newgame: bool = False, moves: Optional[str] = None, multipv: int = 1, is_current=None, ponder_hit=None, on_prediction=None) -> Tuple[str, str, List[str]]:
         """获取最佳走法
         Returns:
             (best_move, fen_string, pvs_list)
@@ -272,7 +274,7 @@ class ChessEngine:
                 self.new_game()
 
             self._position(fen_string, use_startpos=use_startpos, moves=moves)
-            lines, best_move, pvs = self._go(param, value, is_current)
+            lines, best_move, pvs = self._go(param, value, is_current, ponder_hit)
 
             # 恢复 MultiPV 为 1 (以免影响后续正常思考)
             if multipv > 1:
@@ -289,6 +291,12 @@ class ChessEngine:
                 else:
                     # 调试：打印原始 bestmove 响应
                     logger.debug(f"Engine raw response: {best_move}")
+                    fields = best_move.split()
+                    if on_prediction and len(fields) == 4 and fields[2] == 'ponder':
+                        reply = fields[3]
+                        if (len(reply) == 4 and reply[0] in 'abcdefghi' and reply[2] in 'abcdefghi'
+                                and reply[1].isdigit() and reply[3].isdigit()):
+                            on_prediction(reply)
                     start_index = best_move.find('bestmove') + len('bestmove') + 1
                     best_move = best_move[start_index:start_index + 4]
                     
@@ -314,7 +322,7 @@ class ChessEngine:
     
 
 
-    def _read_output_with_timeout(self, timeout: float = 1.0, is_current=None) -> Tuple[List[str], str, List[dict]]:
+    def _read_output_with_timeout(self, timeout: float = 1.0, is_current=None, ponder_hit=None) -> Tuple[List[str], str, List[dict]]:
         """读取引擎输出，带超时控制
         Returns:
             lines: 所有输出行
@@ -325,7 +333,7 @@ class ChessEngine:
         best_move = ''
         pvs = {} # Key: multipv_id, Value: info_dict
         
-        deadline = time.monotonic() + timeout
+        deadline = float('inf') if ponder_hit is not None else time.monotonic() + timeout
         stopping = False
         while True:
             now = time.monotonic()
@@ -338,6 +346,10 @@ class ChessEngine:
                 if self.process and self.process.poll() is None:
                     self.process.terminate()
                 raise TimeoutError("引擎停止超时，请重新启动助手")
+            if not stopping and ponder_hit is not None and ponder_hit.is_set():
+                self._send_command('ponderhit')
+                ponder_hit = None
+                deadline = now + timeout
             try:
                 output = self.output_queue.get(timeout=.1)
             except queue.Empty:

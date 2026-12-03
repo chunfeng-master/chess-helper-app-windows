@@ -3,6 +3,7 @@ import os
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 import queue
+import threading
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -156,6 +157,16 @@ class InstalledEngineTests(unittest.TestCase):
                 move, _, pvs = engine.get_bestmove(fen, True, use_startpos=False, multipv=2)
                 self.assertRegex(move, r'^[a-i][0-9][a-i][0-9]$')
                 self.assertGreaterEqual(len(pvs), 2)
+                predictions = []
+                move, _, _ = engine.get_bestmove('', True, on_prediction=predictions.append)
+                self.assertEqual(len(predictions), 1)
+                hit = threading.Event()
+                timer = threading.Timer(.15, hit.set)
+                timer.start()
+                response, _, _ = engine.get_bestmove('', True, moves=f'{move} {predictions[0]}',
+                                                     ponder_hit=hit)
+                self.assertTrue(hit.is_set())
+                self.assertRegex(response, r'^[a-i][0-9][a-i][0-9]$')
                 # Real screenshot 309, including both elephants and off-center king.
                 endgame = '3a1k3/1N5R1/3abc3/2N6/9/9/9/1n2B4/2p1p4/c2K2B2'
                 move, fen_string, _ = engine.get_bestmove(endgame, True, use_startpos=False)

@@ -69,6 +69,7 @@ class FakeContext:
         return self.recognizer
     def invalidate_analysis(self):
         self.analysis_token += 1
+        self.session.ponder = None
         self.engine.stop_analysis()
 
 
@@ -128,6 +129,51 @@ class TurnAndCallbackTests(unittest.TestCase):
         for _ in range(4):
             self.feed(board)
         self.assertEqual(len(self.engine.calls), 1)
+
+    def test_ponder_handles_two_ply_hit_and_separately_observed_miss(self):
+        for hit in (True, False):
+            with self.subTest(hit=hit):
+                self.ctx.session = BoardSession()
+                self.messages.clear()
+                started, finished = threading.Event(), threading.Event()
+                foreground = []
+
+                def search(*args, ponder_hit=None, moves='', is_current=None, on_prediction=None, **kwargs):
+                    if ponder_hit is not None:
+                        started.set()
+                        while is_current() and not ponder_hit.wait(.01):
+                            continue
+                        finished.set()
+                        return 'c3c4', '', []
+                    foreground.append(moves)
+                    if not moves:
+                        on_prediction('a6a5')
+                    return 'a3a4' if not moves else 'e3e4', '', []
+
+                with patch.object(self.engine, 'get_bestmove', side_effect=search):
+                    board = copy.deepcopy(PositionChecker.START_RED)
+                    self.feed(board)
+                    self.feed(board)
+                    self.assertTrue(started.wait(2))
+                    board[6][0], board[5][0] = '-', 'P'
+                    if not hit:
+                        self.feed(board)
+                        self.feed(board)
+                        self.assertFalse(finished.is_set())
+                    col = 0 if hit else 2
+                    board[3][col], board[4][col] = '-', 'p'
+                    self.feed(board)
+                    self.feed(board)
+                    self.assertTrue(finished.wait(2))
+                    expected = 'c3c4' if hit else 'e3e4'
+                    from time import monotonic, sleep
+                    deadline = monotonic() + 2
+                    while not any(m.content == expected for m in self.messages) and monotonic() < deadline:
+                        sleep(.01)
+                    self.assertTrue(any(m.content == expected for m in self.messages))
+                    self.assertEqual(len(foreground), 1 if hit else 2)
+                    if not hit:
+                        self.assertFalse(any(m.content == 'c3c4' for m in self.messages))
 
     def test_unknown_endgame_rendered_without_engine(self):
         board = [list(row) for row in EXPECTED_309.split('/')]

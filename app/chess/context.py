@@ -382,6 +382,7 @@ class ChessContext:
     def invalidate_analysis(self):
         """Must be called under pipeline_lock when changing board state."""
         self.analysis_token += 1
+        self.session.ponder = None
         engine = self.get_engine()
         if engine:
             engine.stop_analysis()

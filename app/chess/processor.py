@@ -22,6 +22,14 @@ class BoardAnalysisState:
     uncertain: object = None
 
 
+@dataclass
+class PonderSearch:
+    anchor: str
+    red: bool
+    moves: tuple
+    hit: threading.Event
+
+
 class ChessProcess:
     @staticmethod
     def _is_fatal_recognition_error(error_type):
@@ -79,11 +87,21 @@ class ChessProcess:
         self.publish(MessageType.MOVE_TEXT, '')
         self.publish(MessageType.MOVE_CODE, '', is_red=self.checker.is_red)
 
+    def _invalidate_frame(self, session):
+        # A candidate frame invalidates visible advice. Keep a silent UCI
+        # ponder alive across the normal transition until both plies are known.
+        if session.ponder and not session.ponder.hit.is_set() and not session.invalid_frames:
+            self.context.analysis_token += 1
+        else:
+            self.context.invalidate_analysis()
+
     def _handle_status(self, state):
         observation, session = state.observation, self.context.session
         if not observation.accepted:
-            if not getattr(session, 'advice_suspended', False):
+            if session.advice_suspended and session.invalid_frames and session.ponder:
                 self.context.invalidate_analysis()
+            if not getattr(session, 'advice_suspended', False):
+                self._invalidate_frame(session)
                 self._clear_advice()
                 session.advice_suspended = True
             if state.preview is not None:
@@ -99,6 +117,7 @@ class ChessProcess:
             pending_board, ours = session.pending_turn
             session.pending_turn = None
             if pending_board == session.board:
+                self.context.invalidate_analysis()
                 session.our_turn = ours
                 session.anchor_fen, _ = utils.convert_array_to_fen(session.board, self.checker.is_red)
                 session.anchor_red = self.checker.is_red if ours else not self.checker.is_red
@@ -108,7 +127,7 @@ class ChessProcess:
                 observation.steps = ()
                 observation.reason = session.turn_text()
         if observation.changed or observation.recovered:
-            self.context.invalidate_analysis()
+            self._invalidate_frame(session)
             self._clear_advice()
             self.publish(MessageType.CHANGE, observation.reason,
                          array=session.board, step_info=observation.steps[-1] if observation.steps else {})
@@ -124,6 +143,17 @@ class ChessProcess:
                 session.anchor_fen = fen
                 session.anchor_red = (self.checker.is_red if session.our_turn else not self.checker.is_red)
                 session.moves = []
+        ponder = session.ponder
+        if ponder and not ponder.hit.is_set():
+            moves = tuple(session.moves)
+            anchored = (session.anchor_fen == ponder.anchor and session.anchor_red == ponder.red)
+            if anchored and moves == ponder.moves and session.our_turn is True:
+                session.analysis_requested = True
+                ponder.hit.set()
+            elif observation.changed or observation.recovered:
+                waiting_for_reply = anchored and moves == ponder.moves[:-1] and session.our_turn is False
+                if not waiting_for_reply:
+                    self.context.invalidate_analysis()
         if session.our_turn is True and not session.analysis_requested:
             self._request_analysis()
 
@@ -159,7 +189,7 @@ class ChessProcess:
             self.publish(MessageType.STATUS, "棋盘已显示；引擎未启动，请停止后重试")
             session.analysis_requested = True
             return
-        if alternative:
+        if alternative or session.ponder:
             self.context.invalidate_analysis()
             self._clear_advice()
         token = self.context.analysis_token
@@ -182,9 +212,10 @@ class ChessProcess:
 
         def analyze():
             try:
+                prediction = []
                 move, _, pvs = self.engine.get_bestmove(
                     fen, side, callback, use_startpos=False, moves=moves,
-                    multipv=2 if alternative else 1, is_current=current)
+                    multipv=2 if alternative else 1, is_current=current, on_prediction=prediction.append)
                 with self.context.pipeline_lock:
                     if not current():
                         return
@@ -201,6 +232,8 @@ class ChessProcess:
                     self.publish(MessageType.MOVE_TEXT, text)
                     self.publish(MessageType.MOVE_CODE, move, is_red=is_red)
                     self.publish(MessageType.STATUS, "推荐走法：")
+                    if prediction and not alternative:
+                        self._start_ponder(session, fen, side, move, prediction[0])
             except Exception as exc:
                 logger.exception("引擎分析失败")
                 with self.context.pipeline_lock:
@@ -209,6 +242,44 @@ class ChessProcess:
 
         self.analysis_thread = threading.Thread(target=analyze, name='chess-analysis', daemon=True)
         self.analysis_thread.start()
+
+    def _start_ponder(self, session, fen, side, move, reply):
+        expected = (*session.moves, move, reply)
+        search = PonderSearch(fen, side, expected, threading.Event())
+        session.ponder = search
+
+        def current():
+            return self.context.session is session and session.ponder is search
+
+        def ponder():
+            prediction = []
+            try:
+                following, _, _ = self.engine.get_bestmove(
+                    fen, side, use_startpos=False, moves=' '.join(expected),
+                    ponder_hit=search.hit, on_prediction=prediction.append, is_current=current)
+            except Exception:
+                logger.exception("后台预判中断")
+                following = None
+            with self.context.pipeline_lock:
+                if not current():
+                    return
+                session.ponder = None
+                if not (search.hit.is_set() and session.ready and session.our_turn is True
+                        and session.anchor_fen == fen and session.anchor_red == side
+                        and tuple(session.moves) == expected):
+                    return
+                text = (utils.convert_move_to_chinese(following, session.board, self.checker.is_red)
+                        if following else None)
+                if not text:
+                    self._request_analysis()
+                    return
+                self.publish(MessageType.MOVE_TEXT, text)
+                self.publish(MessageType.MOVE_CODE, following, is_red=self.checker.is_red)
+                self.publish(MessageType.STATUS, "预判命中，推荐走法：")
+                if prediction:
+                    self._start_ponder(session, fen, side, following, prediction[0])
+
+        threading.Thread(target=ponder, name='pikafish-ponder', daemon=True).start()
 
     def request_alternative_move(self):
         with self.context.pipeline_lock:
