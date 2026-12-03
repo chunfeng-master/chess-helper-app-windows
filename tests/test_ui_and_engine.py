@@ -7,8 +7,8 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from PySide6.QtCore import QPoint, QTimer
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtCore import QPoint
+from PySide6.QtWidgets import QApplication
 from PySide6.QtGui import QFontDatabase
 from app.chess.context import context
 from app.chess.engine import ChessEngine
@@ -88,14 +88,13 @@ class UiTests(unittest.TestCase):
                     locator.context = SimpleNamespace(platform='JJ', get_platform=lambda _: platform,
                                                       save_config=lambda: None)
                     for scale in (1, 1.25, 1.5):
-                        def begin_calibration():
-                            guide = QApplication.activeModalWidget()
-                            for button in guide.buttons():
-                                if guide.buttonRole(button) == QMessageBox.AcceptRole:
-                                    button.click()
-                                    break
-                        QTimer.singleShot(0, begin_calibration)
                         window.on_reposition(True)
+                        self.assertIsNone(QApplication.activeModalWidget())
+                        self.assertFalse(locator.is_positioning)
+                        self.assertIn("四角精细校准", window.guide_text.text())
+                        window.begin_points.click()
+                        self.assertIs(window.board_pages.currentWidget(), window.board_display)
+                        self.assertEqual(locator.positioning_coords, [])
                         marker = locator.position_dot
                         for step, (x, y) in enumerate(((60, 60), (460, 60), (465, 510), (55, 510)), 1):
                             self.assertIn(f"{step}/4", window.text_display.text())
@@ -107,7 +106,9 @@ class UiTests(unittest.TestCase):
                         cx, cy = locator.context.manual_grid[0]
                         self.assertAlmostEqual(left + cx * width, round(60 * scale))
                         self.assertAlmostEqual(top + cy * height, round(60 * scale))
-                    locator.start_positioning()
+                    window.on_reposition()
+                    self.assertIn("手动定位", window.guide_text.text())
+                    window.begin_points.click()
                     locator.confirm_position(QPoint(10, 10))
                     locator.confirm_position(QPoint(12, 12))
                     self.assertIsNone(locator.position_dot)

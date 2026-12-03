@@ -3,7 +3,7 @@ import queue
 import threading
 import sys
 from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-                             QLabel, QPushButton, QApplication, QMenu, QMessageBox)
+                             QLabel, QPushButton, QApplication, QMenu, QStackedWidget)
 from PySide6.QtCore import Qt, QSize, QPoint, QTimer, QEvent, QObject, Signal
 from PySide6.QtGui import QFont, QKeyEvent, QCursor, QPixmap, QIcon
 from pynput import mouse
@@ -159,7 +159,24 @@ class MainWindow(QMainWindow):
         # 中间棋盘区域
         self.board_display = BoardDisplay()
         # 移除固定高度设置，让棋盘自适应图片大小
-        main_layout.addWidget(self.board_display)
+        self.board_pages = QStackedWidget()
+        self.board_pages.addWidget(self.board_display)
+        guide = QWidget()
+        guide_layout = QVBoxLayout(guide)
+        self.guide_text = QLabel()
+        self.guide_text.setWordWrap(True)
+        self.guide_text.setAlignment(Qt.AlignCenter)
+        guide_layout.addWidget(self.guide_text, 1)
+        guide_buttons = QHBoxLayout()
+        back = QPushButton("返回棋盘")
+        back.clicked.connect(lambda: self.board_pages.setCurrentWidget(self.board_display))
+        self.begin_points = QPushButton("开始选点")
+        self.begin_points.clicked.connect(self.begin_positioning)
+        guide_buttons.addWidget(back)
+        guide_buttons.addWidget(self.begin_points)
+        guide_layout.addLayout(guide_buttons)
+        self.board_pages.addWidget(guide)
+        main_layout.addWidget(self.board_pages, 1)
         
         # 底部控制区域
         control_layout = QHBoxLayout()
@@ -622,25 +639,26 @@ class MainWindow(QMainWindow):
         return f"{value} 层" if key == "depth" else f"{value / 1000:g} 秒"
 
     def on_reposition(self, precise=False):
-        """处理重新定位选项"""
+        self.precise_guide = precise
         if precise:
-            guide = QMessageBox(self)
-            guide.setWindowTitle("四角精细校准")
-            guide.setTextFormat(Qt.RichText)
-            guide.setText(
-                "<b>在游戏棋盘上，顺时针点击四个角上的交叉点。</b>"
-                "<p>找到最外侧横线和竖线的交点。开局时，这四个点正好是四辆车的位置。"
-                "如果交点被棋子挡住，就点棋子的中心。木质边框在交点外侧。</p>"
+            self.guide_text.setText(
+                "<h3>四角精细校准</h3>"
+                "<p>在游戏棋盘上顺时针点四个最外侧的棋线交点。"
+                "开局时四辆车就在这四个点上。有棋子挡住时，点棋子中心。</p>"
                 "<table align='center' cellspacing='5'>"
                 "<tr><td>① 左上</td><td>→</td><td>② 右上</td></tr>"
                 "<tr><td>　↑</td><td></td><td>　↓</td></tr>"
                 "<tr><td>④ 左下</td><td>←</td><td>③ 右下</td></tr></table>"
                 "<p>点完第四处会自动保存。选点时可随时右键取消。</p>")
-            start = guide.addButton("开始选点", QMessageBox.AcceptRole)
-            guide.addButton("取消", QMessageBox.RejectRole)
-            guide.exec()
-            if guide.clickedButton() != start:
-                return
+        else:
+            self.guide_text.setText(
+                "<h3>手动定位</h3><p>在游戏窗口中框选棋盘外框，避开头像和菜单。</p>"
+                "<p>① 点外框左上角　↘　② 点外框右下角</p>"
+                "<p>第二次点击后自动保存。选点时可随时右键取消。</p>")
+        self.board_pages.setCurrentIndex(1)
+
+    def begin_positioning(self):
+        self.board_pages.setCurrentWidget(self.board_display)
         # 手动定位前先停止当前运行的任务
         if self.is_running:
             self.on_stop()
@@ -648,7 +666,7 @@ class MainWindow(QMainWindow):
             self.start_btn.setText("开始")
         
         # 使用手动定位器开始定位
-        self.manual_positioner.start_positioning(precise)
+        self.manual_positioner.start_positioning(self.precise_guide)
     
     
     def event(self, event):
@@ -946,16 +964,8 @@ class ManualPositioner(QObject):
                  
         except Exception as e:
             print(f"启动鼠标监听失败: {e}")
-            self.main_window.update_text("无法启动鼠标监听，请检查 系统设置->隐私与安全性->辅助功能", MessageType.ERROR)
-            
-            # 尝试打开系统设置辅助功能页面 (仅尝试，不保证成功)
-            import subprocess
-            try:
-                subprocess.Popen(["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"])
-            except:
-                pass
-                
             self.cancel_positioning()
+            self.main_window.update_text("无法读取鼠标点击，请检查系统输入权限后重新定位", MessageType.ERROR)
     
     def stop_mouse_listener(self):
         """停止全局鼠标监听"""
