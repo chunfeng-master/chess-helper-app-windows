@@ -27,22 +27,22 @@
         },
         "regions": {
             "board": {
-                "left": 710.1,
-                "top": 191.9,
-                "width": 444.4,
-                "height": 494.8
+                "left": 618,
+                "top": 318,
+                "width": 486,
+                "height": 538
             },
             "avatar_upper": {
-                "left": 591.6,
-                "top": 203.8,
-                "width": 79.0,
-                "height": 79.0
+                "left": 488,
+                "top": 331,
+                "width": 86,
+                "height": 86
             },
             "avatar_lower": {
-                "left": 1192.0,
-                "top": 539.5,
-                "width": 79.0,
-                "height": 79.0
+                "left": 1145,
+                "top": 698,
+                "width": 86,
+                "height": 86
             }
         }
     },
@@ -74,32 +74,32 @@
         },
         "regions": {
             "board": {
-                "left": -925.2,
-                "top": 261.7,
-                "width": 408.9,
-                "height": 438.9
+                "left": 903,
+                "top": 283,
+                "width": 492,
+                "height": 530
             },
             "avatar_upper": {
-                "left": -925.2,
-                "top": 119.5,
-                "width": 90.0,
-                "height": 90.0
+                "left": 903,
+                "top": 111,
+                "width": 109,
+                "height": 109
             },
             "avatar_lower": {
-                "left": -598.0,
-                "top": 755.4,
-                "width": 90.0,
-                "height": 90.0
+                "left": 1297,
+                "top": 879,
+                "width": 109,
+                "height": 109
             }
         }
     },
-    "platform": "TT",
+    "platform": "JJ",
     "analysis_mode": "continuous",
     "board_index": 2,
     "theme": "dark",
     "engine_params": {
         "movetime": "3000",
-        "depth": "23",
+        "depth": "15",
         "goParam": "depth"
     }
 }
