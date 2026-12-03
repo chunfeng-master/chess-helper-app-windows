@@ -7,6 +7,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
+from PySide6.QtCore import QPoint
 from PySide6.QtWidgets import QApplication
 from PySide6.QtGui import QFontDatabase
 from app.chess.context import context
@@ -64,6 +65,49 @@ class UiTests(unittest.TestCase):
                 window.close()
                 from app.chess.message_bus import message_bus
                 message_bus.set_ui_queue(None)
+
+    def test_manual_points_and_appearance_controls(self):
+        with patch.object(MainWindow, 'check_platform_change'), patch.object(context, 'save_config'), \
+                patch.object(context, '_engine_params', dict(context.get_engine_params())), \
+                patch.object(context, '_board_index', 0):
+            window = MainWindow()
+            locator = window.manual_positioner
+            try:
+                self.assertEqual(len(window.skin_actions), 7)
+                for index, action in enumerate(window.skin_actions):
+                    action.trigger()
+                    self.assertEqual(context.board_index, index)
+                    self.assertFalse(window.board_display.board_canvas.board_bg.isNull())
+                window.on_param_selected('movetime')
+                window.on_increase_param()
+                self.assertEqual(window.param_label.text(), f"{int(context.get_engine_params()['movetime']) / 1000:g} 秒")
+                with patch.object(locator, 'start_mouse_listener'), \
+                        patch.object(window.platform_detector, 'find_game_window', return_value=None):
+                    from types import SimpleNamespace
+                    platform = SimpleNamespace(regions={})
+                    locator.context = SimpleNamespace(platform='JJ', get_platform=lambda _: platform,
+                                                      save_config=lambda: None)
+                    for scale in (1, 1.25, 1.5):
+                        locator.start_positioning(True)
+                        marker = locator.position_dot
+                        for x, y in ((60, 60), (460, 60), (465, 510), (55, 510)):
+                            locator.confirm_position(QPoint(round(x * scale), round(y * scale)))
+                        self.assertFalse(marker.isVisible())
+                        self.assertIsNone(locator.position_dot)
+                        self.assertEqual(len(locator.context.manual_grid), 4)
+                        left, top, width, height = locator.context.manual_coords
+                        cx, cy = locator.context.manual_grid[0]
+                        self.assertAlmostEqual(left + cx * width, round(60 * scale))
+                        self.assertAlmostEqual(top + cy * height, round(60 * scale))
+                    locator.start_positioning()
+                    locator.confirm_position(QPoint(10, 10))
+                    locator.confirm_position(QPoint(12, 12))
+                    self.assertIsNone(locator.position_dot)
+                    locator.start_positioning()
+                    locator.cancel_positioning()
+                    self.assertIsNone(locator.position_dot)
+            finally:
+                window.close()
 
     def test_ui_drains_batch_and_rejects_stale_messages(self):
         # Exercise the actual queue handler without starting window detection or capture.

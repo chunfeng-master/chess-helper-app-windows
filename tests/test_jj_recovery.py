@@ -32,6 +32,19 @@ class JJReplayTests(unittest.TestCase):
                         self.assertFalse(uncertain)
                         self.assertEqual(board, expected)
 
+    def test_blue_endgame_with_rings_and_different_frame_margins(self):
+        original = cv2.imread(str(Path(__file__).parent / 'fixtures/jj_blue_endgame.png'))
+        expected = 'r-bak-b--/n--Ra----/----c----/p-C-C----/--pN-----/-----R---/P-P-P-p--/N--------/----A----/--B--KB--'
+        for image in (original, original[8:-14, 17:-16]):
+            for scale in (.8, 1., 1.25, 1.5):
+                with self.subTest(shape=image.shape, scale=scale):
+                    frame = cv2.resize(image, None, fx=scale, fy=scale)
+                    classifier = GridClassifier()
+                    board, _, uncertain = classifier.recognize(frame, XS, YS, self.model, 'JJ')
+                    self.assertEqual('/'.join(map(''.join, board)), expected)
+                    self.assertFalse(uncertain)
+                    self.assertTrue(classifier.grid_supported)
+
     def test_tiny_fit_jitter_keeps_crop_geometry(self):
         frame = cv2.imread(str(Path(__file__).parent / 'fixtures/jj_selected.png'))
         classifier = GridClassifier()

@@ -1,10 +1,53 @@
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QFrame, QStackedLayout
-from PySide6.QtGui import QPixmap, QPainter, QPen, QColor, QPolygonF, QTransform, QPainterPath
+from PySide6.QtGui import QPixmap, QPainter, QPen, QColor, QPolygonF, QTransform, QPainterPath, QLinearGradient, QFont
 from PySide6.QtCore import Qt, QRect, QPointF, QTimer, QSize
 from app.tools.utils import resource_path
 from app.chess.context import context
 import os
 import math
+
+SKIN_NAMES = ('经典一', '经典二', '经典三', '浅榉木', '胡桃木', '青瓷', '墨灰')
+# Background gradient, grid ink, decorative rule.
+SKIN_COLORS = (
+    ('#f6e4bf', '#dfbe8b', '#654828', '#b18655'),
+    ('#956e51', '#674932', '#ffe2ac', '#b89167'),
+    ('#e0eee7', '#a8cabc', '#345f59', '#81a89a'),
+    ('#4a5054', '#303637', '#ded6c4', '#85847a'),
+)
+
+
+def skin_background(index):
+    if index < 3:
+        return QPixmap(resource_path('images', 'media', f'chessboard{index + 3}.png'))
+    light, dark, ink, trim = SKIN_COLORS[index - 3]
+    board = QPixmap(840, 940)
+    painter = QPainter(board)
+    painter.setRenderHint(QPainter.Antialiasing)
+    gradient = QLinearGradient(0, 0, 840, 940)
+    gradient.setColorAt(0, QColor(light))
+    gradient.setColorAt(1, QColor(dark))
+    painter.fillRect(board.rect(), gradient)
+    painter.setPen(QPen(QColor(trim), 2))
+    painter.drawRect(8, 8, 824, 924)
+    painter.setPen(QPen(QColor(ink), 3))
+    for row in range(10):
+        y = 20 + row * 100
+        painter.drawLine(20, y, 820, y)
+    for col in range(9):
+        x = 20 + col * 100
+        painter.drawLine(x, 20, x, 420)
+        painter.drawLine(x, 520, x, 920)
+        if col in (0, 8):
+            painter.drawLine(x, 420, x, 520)
+    for y in (20, 720):
+        painter.drawLine(320, y, 520, y + 200)
+        painter.drawLine(520, y, 320, y + 200)
+    painter.setFont(QFont('KaiTi', 34))
+    painter.drawText(QRect(20, 420, 400, 100), Qt.AlignCenter, '楚 河')
+    painter.drawText(QRect(420, 420, 400, 100), Qt.AlignCenter, '汉 界')
+    painter.end()
+    return board
+
 
 class BoardCanvas(QLabel):
     """
@@ -42,18 +85,11 @@ class BoardCanvas(QLabel):
         self.border_ratio_y = 0.2  # 0.2
         
         # 棋盘底图选项
-        self.board_options = [
-            resource_path('images', 'media', 'chessboard3.png'),
-            resource_path('images', 'media', 'chessboard4.png'),
-            resource_path('images', 'media', 'chessboard5.png')
-        ]
         self.current_board_index = getattr(context, 'board_index', 0)
-        # 防止索引越界 (如果配置文件存的是旧索引)
-        if self.current_board_index >= len(self.board_options):
+        if not 0 <= self.current_board_index < len(SKIN_NAMES):
             self.current_board_index = 0
-            
-        self.board_bg = QPixmap(self.board_options[self.current_board_index])
-        
+        self.board_bg = skin_background(self.current_board_index)
+
         self.piece_images = {}
         self._load_piece_images()
         self.border_image = QPixmap(resource_path('images', 'media', 'piece_border.png'))
@@ -346,8 +382,11 @@ class BoardCanvas(QLabel):
         self.update()
     
     def next_board(self):
-        self.current_board_index = (self.current_board_index + 1) % len(self.board_options)
-        self.board_bg = QPixmap(self.board_options[self.current_board_index])
+        self.select_skin((self.current_board_index + 1) % len(SKIN_NAMES))
+
+    def select_skin(self, index):
+        self.current_board_index = index
+        self.board_bg = skin_background(index)
         context.board_index = self.current_board_index
         context.save_config()
         self.update()

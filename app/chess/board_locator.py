@@ -955,24 +955,20 @@ class BoardLocator:
             quality_ok, reason = frame_quality(board_img)
             if not quality_ok:
                 raise PieceError(f"棋盘截图异常，等待重试: {reason}")
-            from app.chess.grid_recognition import calibrate_grid
+            from app.chess.grid_recognition import fit_intersections
             normalized = cv2.resize(board_img, (800, round(height * 800 / width)))
-            coords = self.context.board_coords
-            grid_x, grid_y, grid_supported = calibrate_grid(normalized, coords['x'], coords['y'])
+            template = self.context.board_coords
+            manual_grid = self.context.manual_grid if coords is not None else None
+            centers, grid_supported = fit_intersections(normalized, template['x'], template['y'], manual_grid)
             if not grid_supported and not frame_contains_board(board_img):
-                raise PieceError("暂未确认棋盘网格，请检查定位范围或等待画面稳定")
+                raise PieceError("暂未确认棋盘网格，请等待画面稳定或使用「定位 → 四角精细校准」")
             cv2.imwrite(app_cache_path('board/board.png'), board_img)
             
-            # 将棋盘图片按宽度800缩放
-            target_width = 800
-            scale_factor = target_width / width
-            target_height = int(height * scale_factor)
-            scaled_board_img = cv2.resize(board_img, (target_width, target_height))
-            
-            # 在缩放后的棋盘图片上绘制网格线
-            self._draw_grid_on_board_image(scaled_board_img, {'x': grid_x, 'y': grid_y})
-            # 保存带网格线的缩放棋盘图片
-            cv2.imwrite(app_cache_path('board/board_with_grid.png'), scaled_board_img)
+            for row in centers:
+                for px, py in row:
+                    cv2.drawMarker(normalized, (int(px), int(py)), (0, 0, 255),
+                                   cv2.MARKER_CROSS, 9, 1)
+            cv2.imwrite(app_cache_path('board/board_with_grid.png'), normalized)
 
         # 平台判断
         platform_type = self.context.platform
@@ -1064,6 +1060,9 @@ class BoardLocator:
                 if self.stop_event.is_set():
                     raise LocationError("定位已停止")
                 platform = self.context.get_platform(self.context.platform)
+                self.context.manual_grid = manual_grid
+                if self.context.manual_coords is not None:
+                    self.context.manual_coords = (x, y, width, height) if coords is not None else None
                 platform.regions = {
                     "board": board_region,
                     "avatar_upper": avatar_regions.get("upper"),

@@ -59,6 +59,97 @@ def calibrate_grid(image, xs, ys):
     return xs, ys, x_ok and y_ok
 
 
+def fit_intersections(image, xs, ys, corners=None):
+    xx, yy, supported = calibrate_grid(image, xs, ys)
+    points = np.stack(np.meshgrid(xx, yy), axis=-1)
+    fitted = projected_grid(image, corners)
+    if fitted is not None and (corners is not None or not supported or
+                               np.max(abs(fitted - points)) > 8):
+        points = fitted
+        supported = True
+    return points, supported
+
+
+def projected_grid(image, corners=None):
+    """Fit intersections of long board lines; coordinates include perspective."""
+    height, width = image.shape[:2]
+    rows, cols = np.indices((10, 9))
+    indices = np.stack((cols, rows), axis=-1).astype(np.float32)
+    if corners is not None:
+        target = np.asarray(corners, np.float32) * [width, height]
+        transform = cv2.getPerspectiveTransform(
+            np.float32([[0, 0], [8, 0], [8, 9], [0, 9]]), target.astype(np.float32))
+    else:
+        edges = cv2.Canny(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), 35, 105)
+        segments = cv2.HoughLinesP(edges, 1, np.pi / 360, 45,
+                                   minLineLength=width // 10, maxLineGap=8)
+        if segments is None:
+            return None
+        lines = segments[:, 0].astype(float)
+        vertical = _grid_lines(lines, width, height, 9)
+        horizontal = _grid_lines(lines[:, [1, 0, 3, 2]], height, width, 10)
+        if not vertical or not horizontal:
+            return None
+        squares, pixels = [], []
+        for col, (vx, bx) in vertical.items():
+            for row, (hy, by) in horizontal.items():
+                x = (vx * by + bx) / (1 - vx * hy)
+                squares.append((col, row))
+                pixels.append((x, hy * x + by))
+        transform, mask = cv2.findHomography(np.float32(squares), np.float32(pixels),
+                                              cv2.RANSAC, width * .009)
+        if transform is None or mask.mean() < .72:
+            return None
+    points = cv2.perspectiveTransform(indices.reshape(1, -1, 2), transform).reshape(10, 9, 2)
+    if not np.isfinite(points).all() or (points < 0).any() or (points >= [width, height]).any():
+        return None
+    return np.rint(points).astype(int)
+
+
+def _grid_lines(lines, extent, transverse, count):
+    """Assign parallel segments to regularly spaced files or ranks at mid-board."""
+    x1, y1, x2, y2 = lines.T
+    dx, dy = x2 - x1, y2 - y1
+    keep = (abs(dx) <= abs(dy) * .09) & (abs(dy) > transverse * .09)
+    if keep.sum() < 5:
+        return {}
+    x1, y1, x2, y2 = lines[keep].T
+    slopes = (x2 - x1) / (y2 - y1)
+    mid = x1 + slopes * (transverse / 2 - y1)
+    weights = abs(y2 - y1)
+    # Search both margins and spacing; decorations cannot win by supporting
+    # one long line alone. Count independent ranks/files first.
+    starts = np.arange(0, extent * .21, 3)
+    ends = np.arange(round(extent * .79), extent, 3)
+    first, last = np.meshgrid(starts, ends)
+    step = ((last - first) / (count - 1)).ravel()
+    first = first.ravel()
+    # Accumulate support once per pixel so scoring all grid hypotheses fits
+    # within the capture interval even on busy, textured skins.
+    histogram = np.zeros(extent)
+    np.add.at(histogram, np.clip(np.rint(mid).astype(int), 0, extent - 1), weights)
+    radius = max(2, round(extent / count * .14))
+    kernel = 1 - abs(np.arange(-radius, radius + 1)) / radius
+    support = np.minimum(np.convolve(histogram, kernel, mode='same') / (transverse * .4), 1)
+    score = np.zeros_like(step)
+    for index in range(count):
+        score += support[np.rint(first + index * step).astype(int)]
+    best = score.argmax()
+    result = {}
+    for index in range(count):
+        match = abs(mid - (first[best] + index * step[best])) < step[best] * .15
+        if not match.any():
+            continue
+        y = np.r_[y1[match], y2[match]]
+        x = np.r_[x1[match], x2[match]]
+        if np.ptp(y) < transverse * .20:
+            continue
+        result[index] = np.polyfit(y, x, 1)
+    if len(result) < 5 or max(result) - min(result) < count - 3:
+        return {}
+    return result
+
+
 def centered_crop(image, x, y, radius):
     """Pad boundary squares; shifting the center cuts edge elephants in half."""
     h, w = image.shape[:2]
@@ -138,41 +229,38 @@ class GridClassifier:
         self.cache = {}
         self.geometry = None
         self.coords = None
+        self.points = None
         self.grid_supported = False
         self.last_report = {}
 
-    def recognize(self, frame, xs, ys, model, platform):
+    def recognize(self, frame, xs, ys, model, platform, corners=None):
         raw = screenshot_to_bgr(frame)
         # Strong Lanczos ringing around tiny strokes hurts the 80px classifier.
         # Keep the existing path for normal boards; use cubic for small boards.
         interpolation = cv2.INTER_CUBIC if raw.shape[1] < 360 else cv2.INTER_LANCZOS4
         image = cv2.resize(raw, (800, round(raw.shape[0] * 800 / raw.shape[1])),
                            interpolation=interpolation)
-        key = (platform, raw.shape, tuple(xs), tuple(ys))
+        key = (platform, raw.shape, tuple(xs), tuple(ys), tuple(map(tuple, corners or [])))
         if key != self.geometry:
             self.reset()
             self.geometry = key
         # Refit each frame; retry after animations instead of locking in a bad fit.
-        xx, yy, supported = calibrate_grid(image, xs, ys)
-        # Edge highlights can move the fitted line by 1-2 normalized pixels.
-        # Do not churn all 90 crops/cache entries on this subpixel source jitter.
-        jitter = (self.coords is not None and
-                  max(abs(a - b) for old, new in zip(self.coords, (xx, yy))
-                      for a, b in zip(old, new)) <= 2)
-        if supported and self.coords != (xx, yy) and not jitter:
+        points, supported = fit_intersections(image, xs, ys, corners)
+        if self.points is None or (supported and np.max(abs(points - self.points)) > 2):
+            self.points = points
             self.cache.clear()
-            self.coords = xx, yy
-        if self.coords is None:
-            self.coords = xx, yy
-        xx, yy = self.coords
+        points = self.points
+        xx = np.rint(points[:, :, 0].mean(axis=0)).astype(int).tolist()
+        yy = np.rint(points[:, :, 1].mean(axis=1)).astype(int).tolist()
+        self.coords = xx, yy
         self.grid_supported = supported
         visibility = grid_visibility(image, xx, yy)
         radius = int(min(np.median(np.diff(xx)), np.median(np.diff(yy))) * .475)
         now = time.monotonic()
         distributions, hashes = {}, [[None] * 9 for _ in range(10)]
         crops, positions = [], []
-        for r, y in enumerate(yy):
-            for c, x in enumerate(xx):
+        for r, row in enumerate(points):
+            for c, (x, y) in enumerate(row):
                 crop = centered_crop(image, x, y, radius)
                 # Exact content hash: dHash can collide on differently colored characters.
                 digest = hashlib.blake2b(crop.tobytes(), digest_size=8).digest()
@@ -214,7 +302,7 @@ class GridClassifier:
             offset = max(2, round(radius * .08))
             offsets = ((0, 0), (-offset, 0), (offset, 0), (0, -offset), (0, offset))
             for r, c, _ in retry_positions:
-                retry_crops.extend(centered_crop(image, xx[c] + dx, yy[r] + dy,
+                retry_crops.extend(centered_crop(image, points[r, c, 0] + dx, points[r, c, 1] + dy,
                                                  max(2, round(radius * .85)))
                                    for dx, dy in offsets)
             retries = model.recognize_batch(retry_crops)
@@ -253,6 +341,7 @@ class GridClassifier:
         if not frame_reliable:
             uncertain.append((-1, -1, '?', 0.))
         self.last_report = {'x': xx, 'y': yy, 'grid_supported': supported,
+                            'centers': points.tolist(),
                             'source_size': [raw.shape[1], raw.shape[0]],
                             'source_cell_pixels': round(float(min(
                                 np.median(np.diff(xx)) * raw.shape[1] / image.shape[1],

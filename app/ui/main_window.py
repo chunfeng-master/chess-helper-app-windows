@@ -17,7 +17,7 @@ from app.chess.history import MoveHistory
 from app.chess.message import Message, MessageType
 from app.chess.message_bus import message_bus
 from app.chess.context import context
-from app.ui.board_display import BoardDisplay
+from app.ui.board_display import BoardDisplay, SKIN_NAMES
 from app.chess.processor import ChessProcess
 from app.themes.theme_manager import ThemeManager
 
@@ -48,7 +48,7 @@ class MainWindow(QMainWindow):
         
         # 使用屏幕高度 x 80% x 0.56 作为窗口宽度, 看着更协调些,
         nice_height = int(screen_height * 0.8)
-        width = int(nice_height * 0.56)
+        width = max(358, int(nice_height * 0.56))
         
         # 计算棋盘图片在窗口中的实际高度
         board_height = int(width / board_ratio)
@@ -172,12 +172,12 @@ class MainWindow(QMainWindow):
         self.exit_btn.setFont(QFont("Arial", 11))
         self.exit_btn.setObjectName("exitBtn")
         # 移除内联样式，使用主题样式表
-        self.exit_btn.setStyleSheet("")
+        self.exit_btn.setStyleSheet("padding: 4px 7px;")
         self.exit_btn.clicked.connect(self.on_exit)
         control_layout.addWidget(self.exit_btn, 1)  # Stretch factor 1
         
         # 创建棋盘定位按钮 - 改为下拉菜单样式
-        self.board_btn = QPushButton("设置")
+        self.board_btn = QPushButton("定位")
         self.board_btn.setFixedHeight(35)
         self.board_btn.setFont(QFont("Arial", 11))
         self.board_btn.setObjectName("tertiary")
@@ -194,44 +194,28 @@ class MainWindow(QMainWindow):
         self.board_menu = QMenu(self)
         self.board_menu.setStyleSheet("")
         self.manual_position_action = self.board_menu.addAction("手动定位")
-        self.change_board_action = self.board_menu.addAction("更换棋盘")
-        self.manual_position_action.triggered.connect(self.on_reposition)
-        self.change_board_action.triggered.connect(self.on_change_board_bg)
-        
-        self.change_theme_action = self.board_menu.addAction("更换主题")
-        self.change_theme_action.triggered.connect(self.on_change_theme)
-        
-        # 创建"其他设置"按钮
-        self.settings_btn = QPushButton("其他") 
-        self.settings_btn.setFixedHeight(35)
-        self.settings_btn.setFont(QFont("Arial", 11))
-        self.settings_btn.setObjectName("tertiary")
-        # 加载并设置箭头图标
-        # arrow_icon = QIcon(resource_path('images', 'pulldown_arrow.png'))
-        # self.settings_btn.setIcon(arrow_icon)
-        self.settings_btn.setIconSize(QSize(12, 12))
-        # 移除内联样式，使用主题样式表
-        self.settings_btn.setStyleSheet("")
-        # 不再使用checkable属性
-        self.settings_btn.clicked.connect(self.show_settings_menu)
-        control_layout.addWidget(self.settings_btn, 2)  # Stretch factor 2 (Wider)
-        
-        # 创建设置菜单
-        self.settings_menu = QMenu(self)
-        self.settings_menu.setStyleSheet("")
-        self.continuous_action = self.settings_menu.addAction("连续识别")
-        self.timer_action = self.settings_menu.addAction("计时识别")
-        # 设置菜单项可选中
-        self.continuous_action.setCheckable(True)
-        self.timer_action.setCheckable(True)
-        # 设置初始选中状态
-        self.continuous_action.setChecked(context.analysis_mode == "continuous")  # 根据配置设置初始状态
-        self.timer_action.setChecked(context.analysis_mode == "timer")  # 根据配置设置初始状态
-        self.continuous_action.triggered.connect(self.toggle_continuous)
-        self.timer_action.triggered.connect(self.toggle_timer)
-        
-        # 创建参数选择按钮
-        self.param_btn = QPushButton("引擎参数")
+        self.manual_position_action.triggered.connect(lambda: self.on_reposition())
+        self.board_menu.addAction("四角精细校准", lambda: self.on_reposition(True))
+        self.appearance_btn = QPushButton("外观")
+        self.appearance_btn.setObjectName("tertiary")
+        self.appearance_btn.setFixedHeight(35)
+        self.appearance_btn.setFont(QFont("Arial", 11))
+        control_layout.addWidget(self.appearance_btn, 2)
+        appearance = QMenu(self)
+        self.skin_actions = []
+        canvas = self.board_display.board_canvas
+        for index, name in enumerate(SKIN_NAMES):
+            action = appearance.addAction(name)
+            action.setCheckable(True)
+            action.triggered.connect(lambda checked, i=index: canvas.select_skin(i))
+            self.skin_actions.append(action)
+        appearance.aboutToShow.connect(self.update_skin_checks)
+        appearance.addSeparator()
+        appearance.addAction("切换明暗主题", self.on_change_theme)
+        self.appearance_btn.clicked.connect(lambda: appearance.exec(
+            self.appearance_btn.mapToGlobal(self.appearance_btn.rect().bottomLeft())))
+
+        self.param_btn = QPushButton("引擎")
         self.param_btn.setFixedHeight(35)
         self.param_btn.setFont(QFont("Arial", 11))
         self.param_btn.setObjectName("tertiary")
@@ -247,8 +231,8 @@ class MainWindow(QMainWindow):
         # 创建参数菜单
         self.param_menu = QMenu(self)
         self.param_menu.setStyleSheet("")
-        self.depth_action = self.param_menu.addAction("depth")
-        self.movetime_action = self.param_menu.addAction("movetime")
+        self.depth_action = self.param_menu.addAction("搜索深度（层）")
+        self.movetime_action = self.param_menu.addAction("每步用时（秒）")
         self.depth_action.setCheckable(True)
         self.movetime_action.setCheckable(True)
         self.depth_action.triggered.connect(lambda: self.on_param_selected("depth"))
@@ -273,9 +257,10 @@ class MainWindow(QMainWindow):
         self.decrease_btn.clicked.connect(self.on_decrease_param)
         param_layout.addWidget(self.decrease_btn)
         
-        self.param_label = QLabel(self.engine_params[self.engine_params["goParam"]])
+        self.param_label = QLabel(self.param_text())
         self.param_label.setAlignment(Qt.AlignCenter)
         self.param_label.setFixedHeight(35)
+        self.param_label.setMinimumWidth(45)
         self.param_label.setObjectName("paramLabel")
         # 移除内联样式，使用主题样式表
         self.param_label.setStyleSheet("")
@@ -382,7 +367,7 @@ class MainWindow(QMainWindow):
     def on_engine_param_changed(self, param):
         """处理引擎参数改变"""
         self.engine_params["goParam"] = param
-        self.param_label.setText(self.engine_params[param])
+        self.param_label.setText(self.param_text())
         context.update_engine_params(self.engine_params)
 
     def on_increase_param(self):
@@ -399,10 +384,11 @@ class MainWindow(QMainWindow):
         
         # 更新参数
         engine_params[key] = str(param_value)
+        self.engine_params = engine_params
         context.update_engine_params(engine_params)
         
         # 更新显示
-        self.param_label.setText(str(param_value))
+        self.param_label.setText(self.param_text())
 
     def on_decrease_param(self):
         """减少参数值"""
@@ -418,10 +404,11 @@ class MainWindow(QMainWindow):
         
         # 更新参数
         engine_params[key] = str(param_value)
+        self.engine_params = engine_params
         context.update_engine_params(engine_params)
         
         # 更新显示
-        self.param_label.setText(str(param_value))
+        self.param_label.setText(self.param_text())
 
     def on_start(self):
         """开始/停止按钮事件"""
@@ -625,137 +612,16 @@ class MainWindow(QMainWindow):
         self.text_display.setText(display_text)
 
     
-    def create_position_dot(self, is_temp=False, x=None, y=None):
-        """
-        创建定位点
-        Args:
-            is_temp: 是否为临时定位点（跟随光标）
-            x, y: 指定位置坐标（如果为None且is_temp=False，则从配置读取）
-        """
-        if self.position_dot:
-            # 移除事件过滤器（如果存在）
-            if hasattr(self.position_dot, 'removeEventFilter'):
-                self.position_dot.removeEventFilter(self)
-            self.position_dot.close()
-            self.position_dot = None
-        
-        # 创建定位点
-        self.position_dot = QLabel(None)
-        
-        # 设置窗口标志
-        if is_temp:
-            # 临时定位点：增强的窗口标志
-            self.position_dot.setWindowFlags(
-                Qt.FramelessWindowHint | 
-                Qt.WindowStaysOnTopHint | 
-                Qt.Tool |
-                Qt.X11BypassWindowManagerHint |  # 绕过窗口管理器
-                Qt.NoDropShadowWindowHint
-            )
-            self.position_dot.setAttribute(Qt.WA_ShowWithoutActivating)  # 显示但不激活
-            # 标记为临时定位点
-            self.position_dot.setProperty("is_temp", True)
-            # 安装事件过滤器
-            self.position_dot.installEventFilter(self)
-        else:
-            # 正常定位点：基本窗口标志
-            self.position_dot.setWindowFlags(
-                Qt.FramelessWindowHint | 
-                Qt.WindowStaysOnTopHint | 
-                Qt.Tool |
-                Qt.NoDropShadowWindowHint
-            )
-        
-        # 通用属性设置
-        self.position_dot.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.position_dot.setAttribute(Qt.WA_TranslucentBackground)
-        
-        # 加载定位点图片
-        pixmap = QPixmap(resource_path('images', 'dingwei.png'))
-        scaled_pixmap = pixmap.scaledToHeight(25, Qt.SmoothTransformation)
-        width = scaled_pixmap.width()
-        height = scaled_pixmap.height()
-        
-        # 确定位置
-        if is_temp:
-            # 临时定位点：跟随光标
-            cursor_pos = QCursor.pos()
-            window_x = cursor_pos.x() - width/2
-            window_y = cursor_pos.y() - height/2
-        elif x is not None and y is not None:
-            # 指定坐标
-            window_x = x - width/2
-            window_y = y - height/2
-        else:
-            # 从配置读取坐标
-            try:
-                platform = context.get_platform(context.platform)
-                board_region = platform.regions.get("board")
-                
-                if not board_region or 'left' not in board_region or 'top' not in board_region:
-                    print("棋盘区域配置无效，无法创建定位点")
-                    return
-                    
-                x = board_region['left']
-                y = board_region['top']
-                window_x = x - width/2
-                window_y = y - height/2
-            except Exception as e:
-                print(f"创建定位点失败: {e}")
-                # 如果创建失败，尝试创建临时定位点
-                self.create_position_dot(is_temp=True)
-                return
-        
-        # 设置位置和显示
-        self.position_dot.setGeometry(window_x, window_y, width, height)
-        self.position_dot.setStyleSheet("background: transparent;")
-        self.position_dot.setPixmap(scaled_pixmap)
-        self.position_dot.show()
-        self.position_dot.raise_()
-        
-        # 临时定位点的特殊处理
-        if is_temp:
-            # 强制保持在最前面
-            self.position_dot.setWindowState(Qt.WindowActive)
-        elif self.follow_cursor:
-            # 正常定位点：如果启用了光标跟踪
-            self.start_cursor_tracking()
+    def update_skin_checks(self):
+        for index, action in enumerate(self.skin_actions):
+            action.setChecked(index == self.board_display.board_canvas.current_board_index)
 
-    # 定位点相关方法已移至ManualPositioner类中
-    
-    def show_settings_menu(self):
-        """显示设置菜单"""
-        self.settings_menu.exec_(self.settings_btn.mapToGlobal(self.settings_btn.rect().bottomLeft()))
+    def param_text(self):
+        key = self.engine_params["goParam"]
+        value = int(self.engine_params[key])
+        return f"{value} 层" if key == "depth" else f"{value / 1000:g} 秒"
 
-
-
-    def toggle_continuous(self):
-        """切换连续识别模式"""
-        # 如果已经是连续模式，保持选中状态
-        if context.analysis_mode == "continuous":
-            self.continuous_action.setChecked(True)
-            return
-            
-        # 切换到连续模式
-        self.continuous_action.setChecked(True)
-        self.timer_action.setChecked(False)
-        context.analysis_mode = "continuous"
-        context.save_config()
-
-    def toggle_timer(self):
-        """切换计时识别模式"""
-        # 如果已经是计时模式，保持选中状态
-        if context.analysis_mode == "timer":
-            self.timer_action.setChecked(True)
-            return
-            
-        # 切换到计时模式
-        self.timer_action.setChecked(True)
-        self.continuous_action.setChecked(False)
-        context.analysis_mode = "timer"
-        context.save_config()
-
-    def on_reposition(self):
+    def on_reposition(self, precise=False):
         """处理重新定位选项"""
         # 手动定位前先停止当前运行的任务
         if self.is_running:
@@ -764,18 +630,13 @@ class MainWindow(QMainWindow):
             self.start_btn.setText("开始")
         
         # 使用手动定位器开始定位
-        self.manual_positioner.start_positioning()
+        self.manual_positioner.start_positioning(precise)
     
     
     def event(self, event):
         """处理自定义事件"""
-        if event.type() == CONFIRM_POSITION_EVENT and hasattr(self, 'cursor_pos_clicked'):
-            # 从保存的属性获取光标位置
-            cursor_pos = self.cursor_pos_clicked
-            # 执行确认操作
-            self.manual_positioner.confirm_position(cursor_pos)
-            # 删除临时属性
-            delattr(self, 'cursor_pos_clicked')
+        if event.type() == CONFIRM_POSITION_EVENT:
+            self.manual_positioner.confirm_position(event.cursor_pos)
             return True
         elif event.type() == CANCEL_POSITION_EVENT:
             # 取消定位事件
@@ -822,7 +683,7 @@ class MainWindow(QMainWindow):
         self.movetime_action.setChecked(param == "movetime")
         
         self.engine_params["goParam"] = param
-        self.param_label.setText(self.engine_params[param])
+        self.param_label.setText(self.param_text())
         context.update_engine_params(self.engine_params)
 
     def show_board_menu(self):
@@ -857,8 +718,10 @@ class MainWindow(QMainWindow):
             self.game_btn.setIcon(arrow_icon)
         if hasattr(self, 'board_btn'):
             self.board_btn.setIcon(arrow_icon)
-        if hasattr(self, 'settings_btn'):
-            self.settings_btn.setIcon(arrow_icon)
+
+        if hasattr(self, 'appearance_btn'):
+            self.appearance_btn.setIcon(arrow_icon)
+            self.appearance_btn.setIconSize(QSize(12, 12))
         if hasattr(self, 'param_btn'):
             self.param_btn.setIcon(arrow_icon)
     
@@ -960,32 +823,30 @@ class ManualPositioner(QObject):
         self.position_dot = None
         self.follow_cursor = False
         self.cursor_timer = None
-        self.raise_timer = None
         self.mouse_listener = None
         
         # 手动定位相关状态
-        self.positioning_step = 0  # 定位步骤：0-未开始，1-左上角，2-右下角
         self.positioning_coords = []  # 存储2个角的坐标
         self.positioning_error = ""
     
-    def start_positioning(self):
+    def start_positioning(self, precise=False):
         """开始手动定位"""
         print("开始手动定位")
         self.cancel_positioning()
         
         # 重置定位状态
-        self.positioning_step = 1
+        self.precise = precise
         self.positioning_coords = []
         self.is_positioning = True
         self.follow_cursor = True
         
         # 创建临时定位点，跟随光标移动
-        self.create_position_dot(is_temp=True)
+        self.create_position_dot()
         self.start_cursor_tracking()
         
         # 显示第一步提示
         self.main_window.text_display.setText(
-            '<span style="color: red;">第1步：点击木质棋盘外框左上角<br>'
+            ('<span>点击左上角最外侧交叉点<br>' if precise else '<span>点击棋盘外框左上角<br>') +
             '不要点击游戏窗口标题栏；右键可取消</span>'
         )
         
@@ -998,7 +859,6 @@ class ManualPositioner(QObject):
     
     def cancel_positioning(self):
         """取消定位过程"""
-        self.positioning_step = 0
         self.positioning_coords = []
         self.is_positioning = False
         self.follow_cursor = False
@@ -1011,103 +871,28 @@ class ManualPositioner(QObject):
         self.main_window.text_display.setText('<span style="color: blue;">定位已取消</span>')
         print("手动定位已取消")
     
-    def create_position_dot(self, is_temp=False, x=None, y=None):
-        """创建定位点"""
-        if self.position_dot:
-            self.cleanup_position_dot()
-        
-        # 创建定位点
+    def create_position_dot(self):
+        self.cleanup_position_dot()
         self.position_dot = QLabel(None)
-        
-        # 设置窗口标志
-        if is_temp:
-            # 临时定位点：增强的窗口标志
-            self.position_dot.setWindowFlags(
-                Qt.FramelessWindowHint | 
-                Qt.WindowStaysOnTopHint | 
-                Qt.Tool |
-                Qt.X11BypassWindowManagerHint |
-                Qt.NoDropShadowWindowHint
-            )
-            self.position_dot.setAttribute(Qt.WA_ShowWithoutActivating)
-            self.position_dot.setProperty("is_temp", True)
-            self.position_dot.installEventFilter(self)
-        else:
-            # 正常定位点：基本窗口标志
-            self.position_dot.setWindowFlags(
-                Qt.FramelessWindowHint | 
-                Qt.WindowStaysOnTopHint | 
-                Qt.Tool |
-                Qt.NoDropShadowWindowHint
-            )
-        
-        # 通用属性设置
-        self.position_dot.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.position_dot.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint |
+                                         Qt.Tool | Qt.WindowTransparentForInput |
+                                         Qt.WindowDoesNotAcceptFocus)
+        self.position_dot.setAttribute(Qt.WA_ShowWithoutActivating)
         self.position_dot.setAttribute(Qt.WA_TranslucentBackground)
-        
-        # 加载定位点图片
-        pixmap = QPixmap(resource_path('images', 'dingwei.png'))
-        scaled_pixmap = pixmap.scaledToHeight(25, Qt.SmoothTransformation)
-        width = scaled_pixmap.width()
-        height = scaled_pixmap.height()
-        
-        # 确定位置
-        if is_temp:
-            # 临时定位点：跟随光标
-            cursor_pos = QCursor.pos()
-            window_x = cursor_pos.x() - width/2
-            window_y = cursor_pos.y() - height/2
-        elif x is not None and y is not None:
-            # 指定坐标
-            window_x = x - width/2
-            window_y = y - height/2
-        else:
-            # 从配置读取坐标
-            try:
-                platform = self.context.get_platform(self.context.platform)
-                board_region = platform.regions.get("board")
-                
-                if not board_region or 'x' not in board_region or 'y' not in board_region:
-                    print("棋盘区域配置无效，无法创建定位点")
-                    return
-                    
-                x = board_region['x']
-                y = board_region['y']
-                window_x = x - width/2
-                window_y = y - height/2
-            except Exception as e:
-                print(f"创建定位点失败: {e}")
-                return
-        
-        # 设置位置和显示
-        self.position_dot.setGeometry(window_x, window_y, width, height)
-        self.position_dot.setStyleSheet("background: transparent;")
-        self.position_dot.setPixmap(scaled_pixmap)
+        pixmap = QPixmap(resource_path('images', 'dingwei.png')).scaledToHeight(
+            25, Qt.SmoothTransformation)
+        self.position_dot.setPixmap(pixmap)
+        self.position_dot.resize(pixmap.size())
+        self.update_dot_position()
         self.position_dot.show()
-        self.position_dot.raise_()
-        
-        # 临时定位点的特殊处理
-        if is_temp:
-            self.position_dot.setWindowState(Qt.WindowActive)
-    
+
     def cleanup_position_dot(self):
         """清理定位点"""
-        if self.position_dot:
-            try:
-                if hasattr(self.position_dot, 'removeEventFilter'):
-                    self.position_dot.removeEventFilter(self)
-                self.position_dot.hide()
-                self.position_dot.deleteLater()
-                self.position_dot = None
-            except Exception as e:
-                print(f"清理定位点时出错: {e}")
-    
-    def is_temp_position_dot(self):
-        """检查当前定位点是否为临时定位点"""
-        return (self.position_dot and 
-                hasattr(self.position_dot, 'property') and 
-                self.position_dot.property("is_temp") == True)
-    
+        if self.position_dot is not None:
+            self.position_dot.hide()
+            self.position_dot.deleteLater()
+            self.position_dot = None
+
     def start_cursor_tracking(self):
         """启动光标跟踪"""
         if self.cursor_timer is None:
@@ -1115,56 +900,20 @@ class ManualPositioner(QObject):
             self.cursor_timer.timeout.connect(self.update_dot_position)
             self.cursor_timer.start(10)
             
-        if not hasattr(self, 'raise_timer') or self.raise_timer is None:
-            self.raise_timer = QTimer()
-            self.raise_timer.timeout.connect(self.ensure_dot_on_top)
-            self.raise_timer.start(100)
-    
     def stop_cursor_tracking(self):
         """停止光标跟踪"""
         if self.cursor_timer:
             self.cursor_timer.stop()
             self.cursor_timer = None
         
-        if hasattr(self, 'raise_timer') and self.raise_timer:
-            self.raise_timer.stop()
-            self.raise_timer = None
-    
-    def ensure_dot_on_top(self):
-        """确保定位点保持在最前面"""
-        if self.position_dot and self.is_temp_position_dot() and self.is_positioning:
-            self.position_dot.raise_()
-            self.position_dot.setWindowState(Qt.WindowActive)
-    
-    def eventFilter(self, obj, event):
-        """事件过滤器，处理定位点的事件"""
-        if obj == self.position_dot and self.is_temp_position_dot():
-            if event.type() == QEvent.WindowActivate:
-                self.position_dot.raise_()
-                self.position_dot.setWindowState(Qt.WindowActive)
-                return True
-            elif event.type() == QEvent.WindowDeactivate:
-                self.position_dot.raise_()
-                self.position_dot.setWindowState(Qt.WindowActive)
-                return True
-            elif event.type() == QEvent.Show:
-                self.position_dot.raise_()
-                self.position_dot.setWindowState(Qt.WindowActive)
-                return True
-        return False
-    
     def update_dot_position(self):
-        """更新定位点位置，使图片中心与光标重合"""
-        if self.position_dot and self.follow_cursor and self.is_temp_position_dot():
-            cursor_pos = QCursor.pos()
-            width = self.position_dot.width()
-            height = self.position_dot.height()
-            window_x = cursor_pos.x() - width/2
-            window_y = cursor_pos.y() - height/2
-            self.position_dot.move(window_x, window_y)
-            self.position_dot.raise_()
-            self.position_dot.setWindowState(Qt.WindowActive)
-    
+        if self.position_dot and self.follow_cursor:
+            # Qt uses logical coordinates for both cursor and overlay. pynput
+            # click events below use physical screen pixels, as does MSS.
+            cursor = QCursor.pos()
+            self.position_dot.move(cursor.x() - self.position_dot.width() // 2,
+                                   cursor.y() - self.position_dot.height() // 2)
+
     def start_mouse_listener(self):
         """启动全局鼠标监听"""
         if self.mouse_listener:
@@ -1212,8 +961,9 @@ class ManualPositioner(QObject):
             # 左键点击：确认位置
             cursor_pos = QPoint(int(x), int(y)) # 确保坐标是整数
             # 将该操作切换到主线程执行
-            self.main_window.cursor_pos_clicked = cursor_pos
-            QApplication.instance().postEvent(self.main_window, QEvent(CONFIRM_POSITION_EVENT))
+            event = QEvent(CONFIRM_POSITION_EVENT)
+            event.cursor_pos = cursor_pos
+            QApplication.instance().postEvent(self.main_window, event)
             return True # 继续监听，直到逻辑决定停止
         elif button == mouse.Button.right:
             # 右键点击：取消定位
@@ -1223,72 +973,47 @@ class ManualPositioner(QObject):
         return True
     
     def confirm_position(self, cursor_pos):
-        """确认位置，处理2角定位逻辑"""
+        """Collect physical screen coordinates from the global mouse listener."""
         x = cursor_pos.x()
         y = cursor_pos.y()
         
-        if self.positioning_step == 1:
-            # 第1步：左上角
-            self.positioning_coords.append((x, y))
-            self.positioning_step = 2
-            self.main_window.text_display.setText(
-                '<span style="color: orange;">第2步：点击木质棋盘外框右下角<br>'
-                '不要包含头像、菜单或底部按钮</span>'
-            )
-            
-            # 确保定位点继续跟随光标
-            if self.position_dot and self.follow_cursor:
-                self.start_cursor_tracking()
-            
-        elif self.positioning_step == 2:
-            # 第2步：右下角
-            self.positioning_coords.append((x, y))
-            
-            # 完成2角定位，计算棋盘区域
-            try:
-                success = self.process_two_corner_positioning()
-            except Exception as e:
-                print(f'2角定位处理失败: {e}')
-                success = False
-            
-            # 重置定位状态
-            self.is_positioning = False
-            self.follow_cursor = False
-            self.stop_cursor_tracking()
-            self.stop_mouse_listener()
-            
-            if success:
-                # 创建并显示定位点（使用左上角坐标）
-                left_top = self.positioning_coords[0]
-                self.create_position_dot(is_temp=False, x=left_top[0], y=left_top[1])
-                self.main_window.text_display.setText('<span style="color: green;">2角定位完成!</span>')
-            else:
-                # 定位失败，显示错误信息
-                detail = self.positioning_error or "区域无效"
-                self.main_window.text_display.setText(
-                    f'<span style="color: red;">手动定位失败：{detail}<br>'
-                    '请只框选木质棋盘区域</span>'
-                )
-                # 重置定位状态，允许重新开始
-                self.positioning_step = 0
-                self.positioning_coords = []
-    
-    def process_two_corner_positioning(self):
-        """处理2角定位，计算棋盘区域并更新配置"""
-        if len(self.positioning_coords) != 2:
-            print("2角定位坐标不足")
-            return False
-        
-        # 解包2个角的坐标
-        first = self.positioning_coords[0]
-        second = self.positioning_coords[1]
-        
-        # 计算棋盘区域
-        x = min(first[0], second[0])
-        y = min(first[1], second[1])
-        width = abs(second[0] - first[0])
-        height = abs(second[1] - first[1])
-        
+        if not self.is_positioning:
+            return
+        self.positioning_coords.append((x, y))
+        prompts = (["点击右上角交叉点", "点击右下角交叉点", "点击左下角交叉点"]
+                   if self.precise else ["点击棋盘外框右下角"])
+        if len(self.positioning_coords) <= len(prompts):
+            self.main_window.text_display.setText(prompts[len(self.positioning_coords) - 1])
+            return
+        self.is_positioning = self.follow_cursor = False
+        self.stop_cursor_tracking()
+        self.stop_mouse_listener()
+        self.cleanup_position_dot()
+        try:
+            success = self.save_positioning()
+        except Exception as exc:
+            self.positioning_error = str(exc)
+            success = False
+        self.main_window.text_display.setText("棋盘定位完成" if success else
+                                              f"定位失败：{self.positioning_error}，请重新定位")
+
+    def save_positioning(self):
+        points = self.positioning_coords
+        xs, ys = zip(*points)
+        x, y = min(xs), min(ys)
+        width, height = max(xs) - x, max(ys) - y
+        corners = None
+        if self.precise:
+            tl, tr, br, bl = points
+            if (max(tl[0], bl[0]) >= min(tr[0], br[0]) or
+                    max(tl[1], tr[1]) >= min(bl[1], br[1])):
+                self.positioning_error = "按左上、右上、右下、左下顺序选择交叉点"
+                return False
+            pad_x, pad_y = round(width / 16), round(height / 18)
+            x, y = x - pad_x, y - pad_y
+            width, height = width + 2 * pad_x, height + 2 * pad_y
+            corners = [[(px - x) / width, (py - y) / height] for px, py in points]
+
         # 验证棋盘尺寸的合理性
         if width < 200 or height < 200:
             print(f"棋盘尺寸过小: {width}x{height}")
@@ -1323,6 +1048,7 @@ class ManualPositioner(QObject):
             
             manual_coords = (x, y, width, height)
             self.context.manual_coords = manual_coords
+            self.context.manual_grid = corners
             # 保存配置
             self.context.save_config()
             self.positioning_error = ""
