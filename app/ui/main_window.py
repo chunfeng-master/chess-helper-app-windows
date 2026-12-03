@@ -3,7 +3,7 @@ import queue
 import threading
 import sys
 from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-                             QLabel, QPushButton, QApplication, QMenu)
+                             QLabel, QPushButton, QApplication, QMenu, QMessageBox)
 from PySide6.QtCore import Qt, QSize, QPoint, QTimer, QEvent, QObject, Signal
 from PySide6.QtGui import QFont, QKeyEvent, QCursor, QPixmap, QIcon
 from pynput import mouse
@@ -623,6 +623,24 @@ class MainWindow(QMainWindow):
 
     def on_reposition(self, precise=False):
         """处理重新定位选项"""
+        if precise:
+            guide = QMessageBox(self)
+            guide.setWindowTitle("四角精细校准")
+            guide.setTextFormat(Qt.RichText)
+            guide.setText(
+                "<b>在游戏棋盘上，顺时针点击四个角上的交叉点。</b>"
+                "<p>找到最外侧横线和竖线的交点。开局时，这四个点正好是四辆车的位置。"
+                "如果交点被棋子挡住，就点棋子的中心。木质边框在交点外侧。</p>"
+                "<table align='center' cellspacing='5'>"
+                "<tr><td>① 左上</td><td>→</td><td>② 右上</td></tr>"
+                "<tr><td>　↑</td><td></td><td>　↓</td></tr>"
+                "<tr><td>④ 左下</td><td>←</td><td>③ 右下</td></tr></table>"
+                "<p>点完第四处会自动保存。选点时可随时右键取消。</p>")
+            start = guide.addButton("开始选点", QMessageBox.AcceptRole)
+            guide.addButton("取消", QMessageBox.RejectRole)
+            guide.exec()
+            if guide.clickedButton() != start:
+                return
         # 手动定位前先停止当前运行的任务
         if self.is_running:
             self.on_stop()
@@ -846,8 +864,7 @@ class ManualPositioner(QObject):
         
         # 显示第一步提示
         self.main_window.text_display.setText(
-            ('<span>点击左上角最外侧交叉点<br>' if precise else '<span>点击棋盘外框左上角<br>') +
-            '不要点击游戏窗口标题栏；右键可取消</span>'
+            self.corner_prompt(0) if precise else '点击棋盘外框左上角，右键可取消'
         )
         
         # 初始化图标
@@ -972,6 +989,12 @@ class ManualPositioner(QObject):
             return False # 停止监听
         return True
     
+    @staticmethod
+    def corner_prompt(index):
+        corner = ("左上", "右上", "右下", "左下")[index]
+        return (f"<b>第 {index + 1}/4 步：点击{corner}角的棋线交点</b><br>"
+                "角上有棋子就点棋子中心；右键取消")
+
     def confirm_position(self, cursor_pos):
         """Collect physical screen coordinates from the global mouse listener."""
         x = cursor_pos.x()
@@ -980,10 +1003,10 @@ class ManualPositioner(QObject):
         if not self.is_positioning:
             return
         self.positioning_coords.append((x, y))
-        prompts = (["点击右上角交叉点", "点击右下角交叉点", "点击左下角交叉点"]
-                   if self.precise else ["点击棋盘外框右下角"])
-        if len(self.positioning_coords) <= len(prompts):
-            self.main_window.text_display.setText(prompts[len(self.positioning_coords) - 1])
+        count = len(self.positioning_coords)
+        if count < (4 if self.precise else 2):
+            self.main_window.text_display.setText(self.corner_prompt(count) if self.precise
+                                                  else "点击棋盘外框右下角，右键可取消")
             return
         self.is_positioning = self.follow_cursor = False
         self.stop_cursor_tracking()
@@ -994,7 +1017,7 @@ class ManualPositioner(QObject):
         except Exception as exc:
             self.positioning_error = str(exc)
             success = False
-        self.main_window.text_display.setText("棋盘定位完成" if success else
+        self.main_window.text_display.setText("棋盘定位完成，点击「开始」识别棋局" if success else
                                               f"定位失败：{self.positioning_error}，请重新定位")
 
     def save_positioning(self):

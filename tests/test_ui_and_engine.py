@@ -7,8 +7,8 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from PySide6.QtCore import QPoint
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QPoint, QTimer
+from PySide6.QtWidgets import QApplication, QMessageBox
 from PySide6.QtGui import QFontDatabase
 from app.chess.context import context
 from app.chess.engine import ChessEngine
@@ -88,9 +88,17 @@ class UiTests(unittest.TestCase):
                     locator.context = SimpleNamespace(platform='JJ', get_platform=lambda _: platform,
                                                       save_config=lambda: None)
                     for scale in (1, 1.25, 1.5):
-                        locator.start_positioning(True)
+                        def begin_calibration():
+                            guide = QApplication.activeModalWidget()
+                            for button in guide.buttons():
+                                if guide.buttonRole(button) == QMessageBox.AcceptRole:
+                                    button.click()
+                                    break
+                        QTimer.singleShot(0, begin_calibration)
+                        window.on_reposition(True)
                         marker = locator.position_dot
-                        for x, y in ((60, 60), (460, 60), (465, 510), (55, 510)):
+                        for step, (x, y) in enumerate(((60, 60), (460, 60), (465, 510), (55, 510)), 1):
+                            self.assertIn(f"{step}/4", window.text_display.text())
                             locator.confirm_position(QPoint(round(x * scale), round(y * scale)))
                         self.assertFalse(marker.isVisible())
                         self.assertIsNone(locator.position_dot)
