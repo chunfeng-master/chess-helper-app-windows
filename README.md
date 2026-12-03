@@ -51,9 +51,17 @@
 
 ### 快速开始
 
-本仓库同时保留两种使用方式：
+**Windows 10/11 x64**：克隆后在仓库根目录双击 **Start-ChessHelper.cmd**。
+首次运行需联网，会自动准备 Python 3.11、依赖、Pikafish 和 NNUE 权重。
+之后再次双击即可启动。请保留仓库内的 `.cache` 和 `app/Pikafish` 目录。
 
-- **普通 Windows 用户**：使用 Windows x64 完整 ZIP，解压后双击 `ChessHelper.exe`。不需要 Python、conda、VS Code 或 MaaFramework。不能只复制 exe，必须保留 `_internal` 文件夹。发布包需经测试后上传 [Releases](https://github.com/xtwang0611/chess-helper-app-windows/releases)；GitHub 的 `Source code.zip` 不是成品。
+```powershell
+git clone https://github.com/chunfeng-master/chess-helper-app-windows.git
+cd chess-helper-app-windows
+.\Start-ChessHelper.cmd
+```
+
+- **已有 Windows x64 完整便携包**：解压后双击 `ChessHelper.exe`，并保留旁边的 `_internal` 文件夹。
 - **开发者**：克隆本仓库，按下方“Windows 运行方法”安装依赖，以 `python app/main.py` 运行。源码与构建脚本保持开源。
 
 详细说明、配置/日志位置、构建与验收步骤见 [Windows 解压版](docs/windows-portable.md)。

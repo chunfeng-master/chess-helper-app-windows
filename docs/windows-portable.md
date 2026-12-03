@@ -12,7 +12,7 @@
 
 ## 源码与构建
 
-源码仓库：https://github.com/xtwang0611/chess-helper-app-windows
+源码仓库：https://github.com/chunfeng-master/chess-helper-app-windows
 源码方式仍支持 `python app/main.py`；见仓库 README 的 Windows 依赖安装说明。
 
 构建者使用 Python 3.11 x64，安装 `requirements-windows.txt` 及 `pyinstaller==6.16.0`，
