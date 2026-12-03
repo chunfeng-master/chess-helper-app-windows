@@ -79,7 +79,11 @@ class BoardSession:
                 pairs = checker.matching_move_pairs(self.board, board, first_red)
             if pairs:
                 # Both players moved, so the previously known turn still applies.
-                if self.frames < 3:
+                # Hidden recaptures can look exactly like missing pieces.
+                # Require the third observation for those or ambiguous paths.
+                visible_arrival = any(a != b and b != '-' for old, new in zip(self.board, board)
+                                      for a, b in zip(old, new))
+                if self.frames < 3 and (len(pairs) != 1 or not visible_arrival):
                     return Observation(reason="正在核对连续两步走棋")
                 if len(pairs) == 1:
                     steps = pairs[0]

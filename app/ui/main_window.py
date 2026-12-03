@@ -254,6 +254,8 @@ class MainWindow(QMainWindow):
         self.movetime_action.setCheckable(True)
         self.depth_action.triggered.connect(lambda: self.on_param_selected("depth"))
         self.movetime_action.triggered.connect(lambda: self.on_param_selected("movetime"))
+        self.param_menu.addSeparator()
+        self.param_menu.addAction("快棋预设（0.3 秒）", self.select_blitz_time)
         
         # 设置初始选中状态
         if self.engine_params["goParam"] == "depth":
@@ -397,7 +399,7 @@ class MainWindow(QMainWindow):
         if key == "depth" and param_value < 200:
             param_value += 1
         elif key == "movetime" and param_value < 20000:
-            param_value += 2000
+            param_value = min(20000, param_value + (100 if param_value < 1000 else 2000))
         
         # 更新参数
         engine_params[key] = str(param_value)
@@ -416,8 +418,9 @@ class MainWindow(QMainWindow):
         
         if key == "depth" and param_value > 1:
             param_value -= 1
-        elif key == "movetime" and param_value > 2000:
-            param_value -= 2000
+        elif key == "movetime":
+            param_value = max(100, param_value - (100 if param_value <= 1000 else
+                                                   min(2000, param_value - 1000)))
         
         # 更新参数
         engine_params[key] = str(param_value)
@@ -712,6 +715,10 @@ class MainWindow(QMainWindow):
         """显示参数菜单"""
         self.param_menu.exec_(self.param_btn.mapToGlobal(self.param_btn.rect().bottomLeft()))
     
+    def select_blitz_time(self):
+        self.engine_params["movetime"] = "300"
+        self.on_param_selected("movetime")
+
     def on_param_selected(self, param):
         """处理参数选择"""
         # 更新选中状态

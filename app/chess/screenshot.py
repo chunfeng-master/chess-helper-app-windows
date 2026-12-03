@@ -21,6 +21,7 @@ class ChessCaptureManager:
         self.context = context
         self.detector = StableFrameDetector(hash_size=24, diff_threshold=2)
         self.last_emitted = 0.
+        self.confirmation_frames = 0
         self.capture_key = None
         self.retry_requested = threading.Event()
         self.manual_trigger = False  # 手动触发标志
@@ -179,6 +180,7 @@ class ChessCaptureManager:
             self.detector = StableFrameDetector(hash_size=24, diff_threshold=2)
             self.capture_key = key
             self.last_emitted = 0.
+            self.confirmation_frames = 0
         capture_time = time.time_ns()
         with mss.mss() as sct:
             screenshot = sct.grab(region)
@@ -191,16 +193,24 @@ class ChessCaptureManager:
                 self._enqueue_latest((capture_time, screenshot))
                 self.last_emitted = now
             return False
-        stable, _ = self.detector.process_screenshot(
-            screenshot, force_output=force_output or now - self.last_emitted >= .5)
+        previous = self.detector.last_confirmed_hash
+        stable, current = self.detector.process_screenshot(
+            screenshot, force_output=force_output or self.confirmation_frames > 0
+            or now - self.last_emitted >= .5)
         if stable is not None:
+            # Supply distinct captures immediately while the session confirms
+            # a change. Quiet boards still use the slower heartbeat.
+            if previous is None or current - previous > self.detector.diff_threshold:
+                self.confirmation_frames = 2
+            else:
+                self.confirmation_frames = max(0, self.confirmation_frames - 1)
             self._enqueue_latest((capture_time, screenshot))
             self.last_emitted = now
             self.last_capture_time = time.time()
             return True
         return False
 
-    def _continuous_capture_worker(self, interval=.18):
+    def _continuous_capture_worker(self, interval=.10):
         while not self.stop_event.is_set():
             try:
                 region = self.context.regions.get('board')
