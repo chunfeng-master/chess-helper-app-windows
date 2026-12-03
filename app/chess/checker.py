@@ -332,7 +332,41 @@ class PositionChecker:
             
             return None, None
 
-        def same_side(p1, p2): return p1 != '-' and p2 != '-' and (p1.isupper() == p2.isupper())
+        def is_facing_kings(board):
+            red_k, black_k = None, None
+            for r in range(ROWS):
+                for c in range(COLS):
+                    p = board[r][c]
+                    if p == 'K': red_k = (r, c)
+                    if p == 'k': black_k = (r, c)
+            if not (red_k and black_k and red_k[1] == black_k[1]): return False
+            first, last = sorted((red_k[0], black_k[0]))
+            return all(board[r][red_k[1]] == '-' for r in range(first + 1, last))
+
+        # --- Main Logic ---
+        if step_info:
+            src, dst, piece = step_info['from_pos'], step_info['to_pos'], step_info['piece']
+        else:
+            src, dst = find_move()
+            if not src or not dst: return False
+            piece = a1[src[0]][src[1]]
+
+        expected = [row[:] for row in a1]
+        expected[dst[0]][dst[1]] = piece
+        expected[src[0]][src[1]] = '-'
+        if expected != a2:
+            return False
+
+        if not self._piece_can_move(a1, src, dst, is_red_at_bottom): return False
+        return not is_facing_kings(a2)
+
+    @staticmethod
+    def _piece_can_move(a1, src, dst, is_red_at_bottom):
+        piece = a1[src[0]][src[1]]
+        target = a1[dst[0]][dst[1]]
+        if piece == '-' or (target != '-' and piece.isupper() == target.isupper()):
+            return False
+
 
         def count_pieces_between(r1, c1, r2, c2):
             count = 0
@@ -402,35 +436,6 @@ class PositionChecker:
                 if dr != -forward_dr and dc == 0: return False
                 return True
 
-        def is_facing_kings(board):
-            red_k, black_k = None, None
-            for r in range(ROWS):
-                for c in range(COLS):
-                    p = board[r][c]
-                    if p == 'K': red_k = (r, c)
-                    if p == 'k': black_k = (r, c)
-            if not (red_k and black_k and red_k[1] == black_k[1]): return False
-            first, last = sorted((red_k[0], black_k[0]))
-            return all(board[r][red_k[1]] == '-' for r in range(first + 1, last))
-
-        # --- Main Logic ---
-        if step_info:
-            src, dst, piece = step_info['from_pos'], step_info['to_pos'], step_info['piece']
-        else:
-            src, dst = find_move()
-            if not src or not dst: return False
-            piece = a1[src[0]][src[1]]
-
-        target = a1[dst[0]][dst[1]]
-
-        expected = [row[:] for row in a1]
-        expected[dst[0]][dst[1]] = piece
-        expected[src[0]][src[1]] = '-'
-        if expected != a2:
-            return False
-
-        if piece == '-' or same_side(piece, target): return False
-
         is_red_piece = piece.isupper()
         kind = piece.upper()
         ok = False
@@ -443,15 +448,53 @@ class PositionChecker:
         elif kind == 'K': ok = is_legal_king(src[0], src[1], dst[0], dst[1], is_red_piece)
         elif kind == 'P': ok = is_legal_pawn(src[0], src[1], dst[0], dst[1], is_red_piece)
 
-        if not ok: return False
-        
-        # Check if king is in check after move
-        new_board = [row[:] for row in a1]
-        new_board[dst[0]][dst[1]] = new_board[src[0]][src[1]]
-        new_board[src[0]][src[1]] = '-'
-        if is_facing_kings(new_board): return False
-        
-        return True
+        return ok
+
+    def _king_under_attack(self, board, red, red_at_bottom):
+        king = 'K' if red else 'k'
+        square = next((r, row.index(king)) for r, row in enumerate(board) if king in row)
+        return any(self._piece_can_move(board, (r, c), square, red_at_bottom)
+                   for r, row in enumerate(board) for c, piece in enumerate(row)
+                   if piece != '-' and piece.isupper() != red)
+
+    def matching_move_pairs(self, before, after, first_red):
+        """Return at most two exact legal paths, enough to distinguish ambiguity."""
+        changed = [(r, c) for r, row in enumerate(before) for c, piece in enumerate(row)
+                   if piece != after[r][c]]
+        if not 2 <= len(changed) <= 4:
+            return []
+        paths = []
+        for src in changed:
+            sr, sc = src
+            piece = before[sr][sc]
+            if piece == '-' or piece.isupper() != first_red:
+                continue
+            # The first destination contains our mover or its captor. Even an
+            # unchanged enemy piece can hide a capture followed by a recapture.
+            for r, row in enumerate(after):
+                for c, final in enumerate(row):
+                    if final == '-' or (final != piece and final.isupper() == first_red):
+                        continue
+                    if before[r][c].upper() == 'K' or not self._piece_can_move(
+                            before, src, (r, c), self.is_red):
+                        continue
+                    middle = [line[:] for line in before]
+                    middle[sr][sc], middle[r][c] = '-', piece
+                    reply = self.check_position_changes(middle, after, self.is_red)
+                    if not (reply.is_my_step or reply.is_opponent_step):
+                        continue
+                    if reply.step_info['piece'].isupper() == first_red:
+                        continue
+                    first = self.check_position_changes(before, middle, self.is_red)
+                    if not (first.is_my_step or first.is_opponent_step):
+                        continue
+                    if (self._king_under_attack(middle, first_red, self.is_red) or
+                            self._king_under_attack(after, not first_red, self.is_red)):
+                        continue
+                    paths.append((first.step_info, reply.step_info))
+                    if len(paths) == 2:
+                        return paths
+        return paths
 
     def check_position_changes(self, a1, a2, is_red_at_bottom):
         """

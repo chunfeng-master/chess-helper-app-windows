@@ -221,6 +221,63 @@ class TurnAndCallbackTests(unittest.TestCase):
         self.assertTrue(self.engine.calls[-1][1])
         self.assertEqual(self.engine.calls[-1][2]['moves'], '')
 
+    def test_fast_reply_after_transient_missing_piece(self):
+        board = self.start_board()
+        self.engine.release.set()
+        self.proc.analysis_thread.join(2)
+        board[6][2] = '-'
+        self.feed(board)
+        self.feed(board)
+        self.assertFalse(self.ctx.session.ready)
+        board[5][2] = 'P'
+        self.feed(board)  # Only one frame between moves.
+        board[3][4], board[4][4] = '-', 'p'
+        for _ in range(4):
+            self.feed(board)
+        self.proc.analysis_thread.join(2)
+        self.assertIs(self.ctx.session.our_turn, True)
+        self.assertEqual(len(self.engine.calls), 2)
+        self.assertEqual(self.engine.calls[-1][2]['moves'], 'c3c4 e6e5')
+
+    def test_black_fast_reply_captures_just_moved_piece(self):
+        board = copy.deepcopy(PositionChecker.START_BLACK)
+        for _ in range(2):
+            self.feed(board)
+        board[3][0], board[4][0] = '-', 'P'
+        for _ in range(2):
+            self.feed(board)
+        self.assertTrue(self.engine.started.wait(1))
+        self.engine.release.set()
+        self.proc.analysis_thread.join(2)
+        # Black advances to row 5 and red immediately captures on that square.
+        board[6][0], board[4][0], board[5][0] = '-', '-', 'P'
+        for _ in range(3):
+            self.feed(board)
+        self.proc.analysis_thread.join(2)
+        self.assertIs(self.ctx.session.our_turn, True)
+        self.assertEqual(self.engine.calls[-1][2]['moves'], 'i3i4 i6i5 i4i5')
+
+    def test_ambiguous_recapture_reanchors_without_guessing_history(self):
+        board = [list('---------') for _ in range(10)]
+        board[0][4], board[9][3] = 'k', 'K'
+        board[4][2] = 'N'
+        board[6][1:4] = list('ppp')
+        self.feed(board)
+        self.feed(board)
+        self.engine.release.set()
+        self.proc.confirm_turn(True)
+        self.proc.analysis_thread.join(2)
+        old_fen = self.ctx.session.anchor_fen
+        board[4][2], board[6][2] = '-', '-'
+        for _ in range(3):
+            self.feed(board)
+        self.proc.analysis_thread.join(2)
+        self.assertIs(self.ctx.session.our_turn, True)
+        fen, red, params = self.engine.calls[-1]
+        self.assertNotEqual(fen, old_fen)
+        self.assertTrue(red)
+        self.assertEqual(params['moves'], '')
+
 
 if __name__ == '__main__':
     unittest.main()

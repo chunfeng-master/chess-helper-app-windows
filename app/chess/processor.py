@@ -105,20 +105,21 @@ class ChessProcess:
                 session.moves = []
                 session.analysis_requested = False
                 # The fresh anchor is already the destination position.
-                observation.step = {}
+                observation.steps = ()
                 observation.reason = session.turn_text()
         if observation.changed or observation.recovered:
             self.context.invalidate_analysis()
             self._clear_advice()
             self.publish(MessageType.CHANGE, observation.reason,
-                         array=session.board, step_info=observation.step or {})
+                         array=session.board, step_info=observation.steps[-1] if observation.steps else {})
             session.last_status = observation.reason
             session.analysis_requested = False
         if observation.changed:
             fen, _ = utils.convert_array_to_fen(session.board, self.checker.is_red)
-            if session.anchor_fen and observation.step:
-                session.moves.append(utils.convert_coords_to_move(
-                    observation.step['from_pos'], observation.step['to_pos'], self.checker.is_red))
+            if session.anchor_fen and observation.steps:
+                session.moves.extend(utils.convert_coords_to_move(
+                    step['from_pos'], step['to_pos'], self.checker.is_red)
+                    for step in observation.steps)
             else:
                 session.anchor_fen = fen
                 session.anchor_red = (self.checker.is_red if session.our_turn else not self.checker.is_red)

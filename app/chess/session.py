@@ -10,7 +10,7 @@ class Observation:
     changed: bool = False
     recovered: bool = False
     reason: str = "正在确认棋子，请稍候"
-    step: dict = None
+    steps: tuple = ()
 
 
 class BoardSession:
@@ -67,11 +67,23 @@ class BoardSession:
         if self.frames < 2:
             return Observation()
 
-        step = {}
+        steps = ()
         changed = self.board != board
         if changed and self.board is not None:
             delta = checker.check_position_changes(self.board, board, checker.is_red)
-            if delta.is_my_step or delta.is_opponent_step:
+            single = delta.is_my_step or delta.is_opponent_step
+            pairs = []
+            if (self.our_turn is not None and validator.is_red == checker.is_red
+                    and not delta.is_new_game and (not single or delta.is_my_step != self.our_turn)):
+                first_red = checker.is_red if self.our_turn else not checker.is_red
+                pairs = checker.matching_move_pairs(self.board, board, first_red)
+            if pairs:
+                # Both players moved, so the previously known turn still applies.
+                if self.frames < 3:
+                    return Observation(reason="正在核对连续两步走棋")
+                if len(pairs) == 1:
+                    steps = pairs[0]
+            elif single:
                 moved_by_us = delta.is_my_step
                 # Contradictory turns mean a discontinuity, not permission to advise.
                 if self.our_turn is not None and self.our_turn != moved_by_us:
@@ -83,7 +95,7 @@ class BoardSession:
                         self.anchor_fen = None
                         self.moves.clear()
                     self.our_turn = not moved_by_us
-                    step = delta.step_info
+                    steps = (delta.step_info,)
             else:
                 changes = [(a, b) for old, new in zip(self.board, board)
                            for a, b in zip(old, new) if a != b]
@@ -112,7 +124,7 @@ class BoardSession:
         checker.in_settlement_screen = False
         if changed:
             self.analysis_requested = False
-        return Observation(True, changed, recovered, self.turn_text(), step)
+        return Observation(True, changed, recovered, self.turn_text(), steps)
 
     def turn_text(self):
         if self.our_turn is None:
