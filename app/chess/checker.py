@@ -188,7 +188,8 @@ class PositionChecker:
             self.is_red = False
         # else: 如果都没检测到，或都检测到了(异常)，保持 is_red 不变
 
-    def is_position_valid(self, piece_type, x, y, is_red_at_bottom):
+    @staticmethod
+    def is_position_valid(piece_type, x, y, is_red_at_bottom):
         """
         根据中国象棋规则验证(x,y)是否为 "兵卒 象相 士仕 将帅" 的合法位置
         Args:

@@ -17,6 +17,39 @@ from app.ui.study import StudyDialog
 
 
 class PlayTests(unittest.TestCase):
+    def test_setup_limits_and_move_retry(self):
+        app = QApplication.instance() or QApplication([])
+        with patch('app.ui.study.ChessEngine'):
+            study = StudyDialog()
+            self.addCleanup(study.reject)
+            study.toggle_setup()
+            buttons = {b.property('piece'): b for b in study.tools.buttons()}
+            for piece, target in [('K', (8, 4)), ('k', (1, 4)), ('R', (4, 4)), ('p', (4, 2))]:
+                buttons[piece].click()
+                study.click_square(*target)
+                self.assertEqual(study.edit_history, [])
+                self.assertIn('最多', study.status.text())
+            study.clear()
+            for piece, target in [('K', (6, 4)), ('a', (1, 3)), ('B', (5, 4)), ('p', (4, 1))]:
+                buttons[piece].click()
+                study.click_square(*target)
+                self.assertEqual(len(study.edit_history), 1)
+                self.assertEqual(study.board[target[0]][target[1]], '-')
+            buttons['K'].click()
+            study.click_square(7, 3)
+            buttons['move'].click()
+            study.click_square(7, 3)
+            study.click_square(6, 3)
+            self.assertEqual(study.selected, (7, 3))
+            self.assertEqual(len(study.edit_history), 2)
+            study.click_square(9, 5)
+            self.assertEqual(study.board[9][5], 'K')
+            self.assertIsNone(study.selected)
+            study.erase_square(9, 5)
+            buttons['K'].click()
+            study.click_square(8, 4)
+            self.assertEqual(study.board[8][4], 'K')
+
     def test_study_reply_hints_and_setup(self):
         app = QApplication.instance() or QApplication([])
         with patch('app.ui.study.ChessEngine') as factory:

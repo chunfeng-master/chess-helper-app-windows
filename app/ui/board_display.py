@@ -189,7 +189,8 @@ class BoardCanvas(QLabel):
         # ... (后续绘制棋子、标记的逻辑保持不变)
         
         # 绘制移动标记
-        if self.move_from is not None and self.move_to is not None:
+        selected = self.move_from if self.move_from == self.move_to else None
+        if selected is None and self.move_from is not None and self.move_to is not None:
             # 绘制起始位置标记
             from_row, from_col = self.move_from
             from_x = inner_left + from_col * cell_width
@@ -336,6 +337,22 @@ class BoardCanvas(QLabel):
             border_y = arrow_start_y - scaled_border.height() // 2
             painter.drawPixmap(int(border_x), int(border_y), scaled_border)
             painter.restore()
+
+        if selected is not None:
+            row, col = selected
+            cx, cy = inner_left + col * cell_width, inner_top + row * cell_height
+            size = min(cell_width, cell_height)
+            radius, arm = size * 0.43, size * 0.20
+            corners = QPainterPath()
+            for dx, dy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
+                x, y = cx + dx * radius, cy + dy * radius
+                corners.moveTo(x - dx * arm, y)
+                corners.lineTo(x, y)
+                corners.lineTo(x, y - dy * arm)
+            painter.setRenderHint(QPainter.Antialiasing)
+            for color, width in (('#10252b', max(4, size * .14)), ('#50ffda', max(2, size * .075))):
+                pen = QPen(QColor(color), width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+                painter.strokePath(corners, pen)
             
     def mousePressEvent(self, event):
         if event.button() in (Qt.LeftButton, Qt.RightButton) and hasattr(self, 'grid_geometry'):

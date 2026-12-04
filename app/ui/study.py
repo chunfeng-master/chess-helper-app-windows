@@ -150,12 +150,31 @@ class StudyDialog(QDialog):
         self.remember(self.edit_history)
         self.board = [['-'] * 9 for _ in range(10)]
         self.clear_selection()
+        self.status.setText('棋盘已清空，请选子摆放')
 
     def erase_square(self, row, col):
         if self.editing and self.board[row][col] != '-':
             self.remember(self.edit_history)
             self.board[row][col] = '-'
             self.clear_selection()
+            self.status.setText('已擦除棋子')
+
+    def edit_allowed(self, piece, row, col, moving=False):
+        if not PositionChecker.is_position_valid(piece, col, row, True):
+            rules = {
+                'k': '将帅只能摆在己方九宫内',
+                'a': '仕士只能摆在己方九宫的四角或中心',
+                'b': '相象只能摆在己方半场的七个象位',
+                'p': '兵卒过河前只能摆在五个起兵点或各点正前方一步',
+            }
+            self.status.setText(rules[piece.lower()])
+            return False
+        limit = PositionChecker.START_COUNTS[piece]
+        if not moving and sum(line.count(piece) for line in self.board) >= limit:
+            label = self.tools.checkedButton().text()
+            self.status.setText(f'{label}最多可摆 {limit} 枚。换位置请用「移动棋子」。')
+            return False
+        return True
 
     def click_square(self, row, col):
         if self.editing:
@@ -165,16 +184,23 @@ class StudyDialog(QDialog):
                     if self.board[row][col] != '-':
                         self.selected = row, col
                         self.display.update_board(self.board, {'from_pos': self.selected, 'to_pos': self.selected})
+                        self.status.setText('已选棋子，请点目标位置')
                     return
                 if self.selected == (row, col):
                     self.clear_selection()
                     return
                 r, c = self.selected
+                if not self.edit_allowed(self.board[r][c], row, col, moving=True):
+                    return
                 self.remember(self.edit_history)
                 self.board[row][col], self.board[r][c] = self.board[r][c], '-'
+                self.status.setText('已移动棋子')
             elif self.board[row][col] != tool:
+                if tool != '-' and not self.edit_allowed(tool, row, col):
+                    return
                 self.remember(self.edit_history)
                 self.board[row][col] = tool
+                self.status.setText('已擦除棋子' if tool == '-' else '已摆放，可继续点选落点')
             self.clear_selection()
         elif self.red:
             if self.board[row][col].isupper():
