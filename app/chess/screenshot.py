@@ -48,7 +48,7 @@ class ChessCaptureManager:
     def main_process_flow(self): 
         # 首先进行初始定位,循环尝试,直到成功
         while not self.stop_event.is_set(): 
-            # 如果已有定位成功的事件（可能来自手动定位），直接跳出
+            # 如果已有定位成功的事件，直接跳出
             if self._located_event.is_set():
                 break
             try:
@@ -120,7 +120,7 @@ class ChessCaptureManager:
         except CombsError as e:
             if self.board_locator.stop_event.is_set():
                 return
-            message_bus.publish_error(f"无法自动定位棋盘位置\n请使用手动定位")
+            message_bus.publish_error(f"无法自动定位棋盘位置\n请保持游戏棋盘完整可见")
             message_bus.publish(Message(MessageType.STOP))
         except LocationError as e:
             if self.board_locator.stop_event.is_set():

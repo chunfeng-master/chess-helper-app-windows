@@ -913,14 +913,13 @@ class BoardLocator:
         根据棋盘左上角坐标，自动计算棋盘区域和上下头像区域。
         
         Args:
-            coords: 可选的手动坐标 (x, y, width, height)，如果提供则使用手动坐标，否则自动检测
+            coords: 窗口移动或缩放后推算的区域，省略时重新检测整个窗口
         Returns:
             dict: 包含 board, avatar_upper, avatar_lower
         """
         if coords is not None:
-            # 手动定位模式：使用提供的坐标
             x, y, width, height = coords
-            print(f"使用手动坐标: ({x}, {y}, {width}, {height})")
+            print(f"使用窗口跟随坐标: ({x}, {y}, {width}, {height})")
         else:
             # 自动定位模式：检测棋盘位置
             board_pos = self._locate_board()
@@ -958,10 +957,9 @@ class BoardLocator:
             from app.chess.grid_recognition import fit_intersections
             normalized = cv2.resize(board_img, (800, round(height * 800 / width)))
             template = self.context.board_coords
-            manual_grid = self.context.manual_grid if coords is not None else None
-            centers, grid_supported = fit_intersections(normalized, template['x'], template['y'], manual_grid)
+            centers, grid_supported = fit_intersections(normalized, template['x'], template['y'])
             if not grid_supported and not frame_contains_board(board_img):
-                raise PieceError("暂未确认棋盘网格，请等待画面稳定或使用「定位 → 四角精细校准」")
+                raise PieceError("正在重新检测棋盘，请保持游戏窗口完整可见")
             cv2.imwrite(app_cache_path('board/board.png'), board_img)
             
             for row in centers:
@@ -1060,9 +1058,6 @@ class BoardLocator:
                 if self.stop_event.is_set():
                     raise LocationError("定位已停止")
                 platform = self.context.get_platform(self.context.platform)
-                self.context.manual_grid = manual_grid
-                if self.context.manual_coords is not None:
-                    self.context.manual_coords = (x, y, width, height) if coords is not None else None
                 platform.regions = {
                     "board": board_region,
                     "avatar_upper": avatar_regions.get("upper"),
@@ -1095,45 +1090,18 @@ class BoardLocator:
             if message_type is not None:
                 print(f"收到重新定位请求: {message_type} = {data}")
             
-            # 优先级：自动定位 > 窗口移动坐标 > 自动检测失败后的Fallback > 保存的手动坐标
             if moved_coords is not None:
-                # 使用本次窗口移动坐标，清除手动坐标记录
-                # self.context.manual_coords = None
                 self.update_board_and_avatars_regions(coords=moved_coords)
-                print("棋盘定位成功(窗口移动)")
                 msg = "已重新计算棋盘位置"
-            elif self.context.manual_coords is not None and fallback_coords is None:
-                try:
-                    self.update_board_and_avatars_regions(coords=self.context.manual_coords)
-                    msg = "手动棋盘区域已确认"
-                except LocationError:
-                    self.update_board_and_avatars_regions(coords=None)
-                    msg = "手动区域已失效，已重新定位"
             else:
-                # 优先尝试自动定位
                 try:
-                    self.update_board_and_avatars_regions(coords=None)
-                    print("棋盘定位成功(自动)")
-                    msg = "棋盘定位完成"
+                    self.update_board_and_avatars_regions()
                 except LocationError:
-                    # 自动定位失败
-                    # 1. 尝试使用本次计算的Fallback坐标（通常是基于窗口缩放推算的）
-                    if fallback_coords is not None:
-                         self.update_board_and_avatars_regions(coords=fallback_coords)
-                         print("棋盘定位成功(使用推算的Fallback坐标)")
-                         msg = "棋盘定位成功"
-                    else:
-                        # 2. 检查是否有保存的手动坐标（注意：如果窗口已移动，这可能失效）
-                        saved_manual_coords = self.context.manual_coords
-                        if saved_manual_coords is not None:
-                            # 使用保存的手动坐标
-                            self.update_board_and_avatars_regions(coords=saved_manual_coords)
-                            print("棋盘定位成功(使用保存的手动坐标)")
-                            msg = "棋盘定位成功"
-                        else:
-                            # 没有手动坐标，重新抛出异常
-                            raise
-            
+                    if fallback_coords is None:
+                        raise
+                    self.update_board_and_avatars_regions(coords=fallback_coords)
+                msg = "棋盘定位完成"
+
             # 发送成功消息
             if not self.stop_event.is_set():
                 message_bus.publish_status(msg)
@@ -1208,7 +1176,7 @@ class BoardLocator:
                             dx_total = int(last_seen_bounds['left']) - int(baseline_bounds['left']) if baseline_bounds else 0
                             dy_total = int(last_seen_bounds['top']) - int(baseline_bounds['top']) if baseline_bounds else 0
                             
-                            # 获取最新基准区域（可能会在手动定位后变化）
+                            # 获取最新基准区域
                             curr_platform = self.context.get_platform(self.context.platform)
                             curr_board = curr_platform.regions.get('board') if curr_platform else None
                             ref_board_region = baseline_board_region or curr_board

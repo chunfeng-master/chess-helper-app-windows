@@ -6,7 +6,7 @@ from unittest.mock import patch
 import cv2
 
 from app.chess.checker import PositionChecker
-from app.chess.grid_recognition import GridClassifier, opening_from_piece_rims
+from app.chess.grid_recognition import GridClassifier, opening_from_piece_rims, opening_layouts
 import numpy as np
 from app.chess.piece_recognizer import ChessPieceRecognizer
 
@@ -16,6 +16,18 @@ SELECTED = '--BAKAB-R/---------/------RC-/P---P-P-P/--P------/------p--/p-p-n---
 
 
 class JJReplayTests(unittest.TestCase):
+    def test_opening_layout_can_include_red_move_and_black_reply(self):
+        for initial, src, dst, reply_src, reply_dst in (
+                (PositionChecker.START_RED, (7,7), (7,4), (0,7), (2,6)),
+                (PositionChecker.START_BLACK, (2,7), (2,4), (9,7), (7,6))):
+            board = [row[:] for row in initial]
+            for (r,c), (y,x) in ((src, dst), (reply_src, reply_dst)):
+                board[y][x], board[r][c] = board[r][c], '-'
+            probs = {(r,c): {piece: 1.} for r,row in enumerate(board) for c,piece in enumerate(row)}
+            self.assertIn(board, list(opening_layouts(probs)))
+            probs[reply_dst] = {'-': 1.}
+            self.assertNotIn(board, list(opening_layouts(probs)))
+
     @classmethod
     def setUpClass(cls):
         cls.model = ChessPieceRecognizer('JJ')

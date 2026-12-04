@@ -24,7 +24,25 @@ class SelectedMove:
 
     def matches_frame(self, capture, now):
         center = self.points[0][0] - capture.left, self.points[0][1] - capture.top
-        return board_image_matches(capture, now, center, self.cell_size)
+        if board_image_matches(capture, now, center, self.cell_size):
+            return True
+        # Some skins replace the selected glyph entirely. The source, turn and
+        # destination were verified before pickup. Check the destination center
+        # and all pixels outside the pickup animation against that position.
+        before = screenshot_to_bgr(capture)
+        if before.shape != now.shape:
+            return False
+        diff = cv2.absdiff(before, now)
+        dx, dy = self.points[1][0] - capture.left, self.points[1][1] - capture.top
+        inner = max(2, round(.2 * self.cell_size))
+        target = diff[max(0, dy-inner):dy+inner+1, max(0, dx-inner):dx+inner+1]
+        if not target.size or target.mean(axis=(0, 1)).max() > 8:
+            return False
+        x, y = center
+        width = round(.83 * self.cell_size)
+        diff[max(0, y-round(1.72*self.cell_size)):y+round(.58*self.cell_size)+1,
+             max(0, x-width):x+width+1] = 0
+        return cv2.resize(diff, (18, 20), interpolation=cv2.INTER_AREA).max() <= 8
 
 
 def board_image_matches(capture, now, selected_center=None, cell_size=0):
@@ -136,9 +154,9 @@ class AutoPlayer:
                 return selected is None
             with mss.mss() as screen:
                 now = screenshot_to_bgr(screen.grab(region))
-            center = (points[0][0] - capture.left, points[0][1] - capture.top) if selected else None
             cell_size = report.get('source_cell_pixels', min(capture.width / 9, capture.height / 10))
-            if not board_image_matches(capture, now, center, cell_size):
+            matches = selected.matches_frame(capture, now) if selected else board_image_matches(capture, now)
+            if not matches:
                 if selected and time.monotonic() < selected.due + 1.0:
                     # Allow a fresh recognized frame to catch up with other visual effects.
                     self.selected = selected
@@ -151,7 +169,11 @@ class AutoPlayer:
                 return selected is None
             win32api.SetCursorPos(point)
             win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0)
-            win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0)
+            try:
+                # Some game clients poll input once per rendered frame.
+                time.sleep(.035)
+            finally:
+                win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0)
             if selected:
                 self.notice = None
                 session.autoplay_selection = None

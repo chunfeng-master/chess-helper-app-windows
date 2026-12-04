@@ -6,6 +6,7 @@ import cv2
 import numpy as np
 
 from app.chess.checker import PositionChecker
+from app.chess.play import legal_result
 from app.chess.vision_guard import screenshot_to_bgr
 
 
@@ -244,11 +245,53 @@ def supported_opening(distributions):
     return None
 
 
+def opening_layouts(distributions):
+    """Include a first move and reply only when both endpoints are visible."""
+    for red_bottom, initial in ((True, PositionChecker.START_RED), (False, PositionChecker.START_BLACK)):
+        yield initial
+        layout = initial
+        for red in (True, False):
+            sources, targets = [], []
+            for (r, c), probs in distributions.items():
+                original = layout[r][c]
+                if original != '-' and original.isupper() == red:
+                    if probs.get('-', 0.) + probs.get('.', 0.) >= .8:
+                        sources.append((r, c))
+                else:
+                    targets.append((r, c))
+            if len(sources) != 1:
+                break
+            src = sources[0]
+            piece = layout[src[0]][src[1]]
+            arrivals = [pos for pos in targets if distributions[pos].get(piece, 0.) >= .75]
+            if len(arrivals) != 1:
+                break
+            layout = legal_result(layout, src, arrivals[0], red, red_bottom)
+            if layout is None:
+                break
+            yield layout
+
+
 def opening_from_piece_rims(distributions, image, points, radius):
     """Bootstrap a new skin from its own recognized pieces and empty intersections."""
-    for layout in (PositionChecker.START_RED, PositionChecker.START_BLACK):
+    circles = {}
+
+    def has_piece_outline(pos):
+        if pos not in circles:
+            # Polar sampling turns a disk edge into a line at a constant radius.
+            # Require support around most of the disk, including diagonal sectors.
+            tile = centered_crop(image, *points[pos], radius + 2)
+            gray = cv2.cvtColor(tile, cv2.COLOR_BGR2GRAY)
+            polar = cv2.warpPolar(gray, (radius, 64), (radius + 2., radius + 2.),
+                                  radius, cv2.WARP_POLAR_LINEAR | cv2.INTER_LINEAR)
+            edges = np.abs(polar[:, 3:].astype(float) - polar[:, :-3])
+            circles[pos] = any(((edges[:, i:i+4].max(axis=1) > 19).reshape(8, 8).sum(axis=1) >= 5).sum() >= 7
+                               for i in range(int(radius * .62), radius - 6))
+        return circles[pos]
+
+    for layout in opening_layouts(distributions):
         anchors = [[], []]
-        empty_cells, weak, weak_empty = [], [], []
+        empty_cells, weak, weak_empty, conflicts = [], [], [], []
         for pos, probs in distributions.items():
             r, c = pos
             expected = layout[r][c]
@@ -264,13 +307,36 @@ def opening_from_piece_rims(distributions, image, points, radius):
                 anchors[expected.isupper()].append(pos)
             elif any(p in PositionChecker.START_COUNTS and p != expected and v >= .8
                      for p, v in probs.items()):
-                break
+                conflicts.append(pos)
+                weak.append(pos)
             else:
                 weak.append(pos)
         else:
             missing = len(weak) + len(weak_empty)
-            if min(map(len, anchors)) < 5 or not 1 <= missing <= 14:
+            if min(map(len, anchors)) < 5 or missing > 14:
                 continue
+            if not missing:
+                return layout
+            if conflicts:
+                # A confident misread needs a same-color, same-glyph exemplar
+                # from this frame, not just a plausible opening square.
+                def character(pos):
+                    tile = centered_crop(image, *points[pos], max(2, round(radius * .60)))
+                    glyph = cv2.resize(tile, (24, 24), interpolation=cv2.INTER_AREA).astype(np.float32)
+                    glyph -= glyph.mean(axis=(0, 1))
+                    return glyph.ravel() / max(1., np.linalg.norm(glyph))
+
+                def corroborated(pos):
+                    label = layout[pos[0]][pos[1]]
+                    glyph = character(pos)
+                    scores = [(layout[r][c], float(glyph @ character((r, c))))
+                              for r, c in anchors[label.isupper()]]
+                    same = max((s for p, s in scores if p == label), default=0.)
+                    other = max((s for p, s in scores if p != label), default=0.)
+                    return same >= .86 and same >= other + .07
+
+                if not all(corroborated(pos) for pos in conflicts):
+                    continue
             # Exclude the character and compare the rim with BOTH colored pieces
             # and local empty backgrounds. This works before any earlier game.
             y, x = np.ogrid[-16:16, -16:16]
@@ -303,7 +369,8 @@ def opening_from_piece_rims(distributions, image, points, radius):
                 sample = rim((r, c))
                 scores = occupied[layout[r][c].isupper()] @ sample
                 support = np.partition(scores, -2)[-2]
-                if support < .72 or support < np.max(backgrounds @ sample) + .15:
+                if ((support < .72 or support < np.max(backgrounds @ sample) + .15)
+                        and not has_piece_outline((r, c))):
                     break
             else:
                 return layout

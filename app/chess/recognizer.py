@@ -108,8 +108,7 @@ class ChessRecognizer:
         if not hasattr(self, 'grid_classifier'):
             self.reset()
         board, hashes, uncertain = self.grid_classifier.recognize(
-            img, x_array, y_array, self.context.piece_recognizer, self.context.platform,
-            self.context.manual_grid)
+            img, x_array, y_array, self.context.piece_recognizer, self.context.platform)
         details = [RecognitionDetail(
             RecognitionErrorType.LOW_CONFIDENCE, (r, c),
             f"格点({r + 1},{c + 1})分类待确认: {piece} ({confidence:.2f})",

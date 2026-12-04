@@ -76,12 +76,12 @@ class UiTests(unittest.TestCase):
                 from app.chess.message_bus import message_bus
                 message_bus.set_ui_queue(None)
 
-    def test_manual_points_and_appearance_controls(self):
+    def test_automatic_location_and_appearance_controls(self):
         with patch.object(MainWindow, 'check_platform_change'), patch.object(context, 'save_config'), \
                 patch.object(context, '_engine_params', dict(context.get_engine_params())), \
                 patch.object(context, '_board_index', 0):
             window = MainWindow()
-            locator = window.manual_positioner
+            self.assertFalse(hasattr(window, "manual_positioner"))
             try:
                 self.assertEqual(len(window.skin_actions), 7)
                 for index, action in enumerate(window.skin_actions):
@@ -91,40 +91,6 @@ class UiTests(unittest.TestCase):
                 window.on_param_selected('movetime')
                 window.on_increase_param()
                 self.assertEqual(window.param_label.text(), f"{int(context.get_engine_params()['movetime']) / 1000:g} 秒")
-                with patch.object(locator, 'start_mouse_listener'), \
-                        patch.object(window.platform_detector, 'find_game_window', return_value=None):
-                    from types import SimpleNamespace
-                    platform = SimpleNamespace(regions={})
-                    locator.context = SimpleNamespace(platform='JJ', get_platform=lambda _: platform,
-                                                      save_config=lambda: None)
-                    for scale in (1, 1.25, 1.5):
-                        window.on_reposition(True)
-                        self.assertIsNone(QApplication.activeModalWidget())
-                        self.assertFalse(locator.is_positioning)
-                        self.assertIn("四角精细校准", window.guide_text.text())
-                        window.begin_points.click()
-                        self.assertIs(window.board_pages.currentWidget(), window.board_display)
-                        self.assertEqual(locator.positioning_coords, [])
-                        marker = locator.position_dot
-                        for step, (x, y) in enumerate(((60, 60), (460, 60), (465, 510), (55, 510)), 1):
-                            self.assertIn(f"{step}/4", window.text_display.text())
-                            locator.confirm_position(QPoint(round(x * scale), round(y * scale)))
-                        self.assertFalse(marker.isVisible())
-                        self.assertIsNone(locator.position_dot)
-                        self.assertEqual(len(locator.context.manual_grid), 4)
-                        left, top, width, height = locator.context.manual_coords
-                        cx, cy = locator.context.manual_grid[0]
-                        self.assertAlmostEqual(left + cx * width, round(60 * scale))
-                        self.assertAlmostEqual(top + cy * height, round(60 * scale))
-                    window.on_reposition()
-                    self.assertIn("手动定位", window.guide_text.text())
-                    window.begin_points.click()
-                    locator.confirm_position(QPoint(10, 10))
-                    locator.confirm_position(QPoint(12, 12))
-                    self.assertIsNone(locator.position_dot)
-                    locator.start_positioning()
-                    locator.cancel_positioning()
-                    self.assertIsNone(locator.position_dot)
             finally:
                 window.close()
 

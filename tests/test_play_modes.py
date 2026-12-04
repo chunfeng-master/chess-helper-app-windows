@@ -53,6 +53,13 @@ class PlayTests(unittest.TestCase):
             self.assertTrue(proc._process_image(lifted).observation.accepted)
         lifted[40:57, 92:109] = 0
         self.assertFalse(selection.matches_frame(session.capture, lifted[:, :, :3]))
+        # A different sprite replaces the character and covers the piece above.
+        side_move = SelectedMove(5, 'a3b3', True, 42, ((50,110),(70,110)), (0,0,180,210), 11., 20)
+        lifted = before.copy()
+        lifted[83:120, 39:62] = 20
+        self.assertTrue(side_move.matches_frame(session.capture, lifted[:, :, :3]))
+        lifted[106:115, 66:75] = 0
+        self.assertFalse(side_move.matches_frame(session.capture, lifted[:, :, :3]))
 
     def test_autoplay_difficulty_uses_search_stability(self):
         def delay(moves):

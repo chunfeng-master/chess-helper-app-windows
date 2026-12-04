@@ -117,8 +117,6 @@ class ChessContext:
     history: MoveHistory = field(default_factory=MoveHistory)
     screen_size: Optional[tuple] = None  # 屏幕尺寸
     _board_index: int = 0  # 棋盘皮肤索引（私有存储）
-    manual_grid: Optional[list] = None  # Four intersections relative to the active manual crop.
-    _manual_coords: Optional[tuple] = None  # 手动定位坐标 (x, y, width, height)
     base_fen: Optional[str] = None # 用于历史中断时的锚点FEN (持久化存储)
     analysis_token: int = 0  # 引擎分析令牌，用于废弃过期的回调
     pipeline_lock: object = field(default_factory=RLock)
@@ -272,8 +270,6 @@ class ChessContext:
         with self.pipeline_lock:
             if self.platform != platform_name:
                 self.platform = platform_name
-                self.manual_grid = None
-                self.manual_coords = None
                 self.reset_pipeline()
         
         # 保存配置
@@ -354,16 +350,6 @@ class ChessContext:
         """设置棋盘皮肤索引并持久化"""
         self._board_index = int(value)
         self.save_config()
-
-    @property
-    def manual_coords(self) -> Optional[tuple]:
-        """获取手动定位坐标"""
-        return self._manual_coords
-
-    @manual_coords.setter
-    def manual_coords(self, coords: Optional[tuple]) -> None:
-        """设置手动定位坐标"""
-        self._manual_coords = coords
 
     def get_checker(self) -> Optional[object]:
         """线程安全地获取检查器"""
