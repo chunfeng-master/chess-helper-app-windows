@@ -2,7 +2,8 @@
 from concurrent.futures import ThreadPoolExecutor
 
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QComboBox, QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import (QButtonGroup, QDialog, QGridLayout, QHBoxLayout, QLabel,
+                               QPushButton, QVBoxLayout, QWidget)
 
 from app.chess.checker import PositionChecker
 from app.chess.engine import ChessEngine
@@ -25,13 +26,35 @@ class StudyDialog(QDialog):
         self.display = BoardDisplay()
         layout.addWidget(self.display, 1)
         self.display.board_canvas.square_clicked.connect(self.click_square)
+        self.display.board_canvas.square_right_clicked.connect(self.erase_square)
+        self.palette = QWidget()
+        grid = QGridLayout(self.palette)
+        grid.setContentsMargins(0, 0, 0, 0)
+        self.tools = QButtonGroup(self)
+        for index, (code, label) in enumerate(zip('KABNRCPkabnrcp', '帅仕相马车炮兵将士象马车炮卒')):
+            color = '红' if index < 7 else '黑'
+            button = QPushButton(color + label)
+            button.setToolTip('连续摆放' + color + label)
+            button.setCheckable(True)
+            button.setProperty('piece', code)
+            self.tools.addButton(button)
+            grid.addWidget(button, index // 7, index % 7)
+            if index == 0:
+                button.setChecked(True)
+        for col, (code, label) in enumerate((('move', '移动棋子'), ('-', '擦除'))):
+            button = QPushButton(label)
+            button.setCheckable(True)
+            button.setProperty('piece', code)
+            self.tools.addButton(button)
+            grid.addWidget(button, 2, col * 2, 1, 2)
+        self.tools.buttonClicked.connect(self.clear_selection)
+        layout.addWidget(self.palette)
         row = QHBoxLayout()
         layout.addLayout(row)
-        self.palette = QComboBox()
-        for code, label in zip('KABNRCPkabnrcp-', ('红帅','红仕','红相','红马','红车','红炮','红兵',
-                                                     '黑将','黑士','黑象','黑马','黑车','黑炮','黑卒','擦除')):
-            self.palette.addItem(label, code)
-        row.addWidget(self.palette)
+        self.undo_button = QPushButton('悔棋')
+        self.undo_button.setShortcut('Ctrl+Z')
+        self.undo_button.clicked.connect(self.undo)
+        row.addWidget(self.undo_button)
         self.setup_button = QPushButton('摆局')
         self.setup_button.clicked.connect(self.toggle_setup)
         row.addWidget(self.setup_button)
@@ -62,6 +85,10 @@ class StudyDialog(QDialog):
         self.selected = None
         self.anchor = convert_array_to_fen(self.board, True)[0]
         self.moves = []
+        self.play_history = []
+        self.edit_history = []
+        self.undo_button.setText('悔棋')
+        self.undo_button.setEnabled(False)
         self.palette.hide()
         self.clear_button.hide()
         self.hint.setEnabled(True)
@@ -81,21 +108,74 @@ class StudyDialog(QDialog):
             return
         self.version += 1
         self.editing = True
+        self.clear_selection()
+        self.edit_history = []
+        self.undo_button.setText('撤销摆子')
+        self.undo_button.setEnabled(False)
         self.palette.show()
         self.clear_button.show()
         self.hint.setEnabled(False)
         self.setup_button.setText('开始对练')
         self.display.update_arrow('', True)
-        self.status.setText('选择棋子后点交叉点放置，可覆盖或擦除。摆好后点「开始对练」。')
+        self.status.setText('选子后可连续摆放；右键点棋子即可擦除。「移动棋子」先点棋子，再点目标。')
+
+    def clear_selection(self):
+        self.selected = None
+        self.display.update_board(self.board)
+
+    def remember(self, history):
+        history.append([row[:] for row in self.board])
+        self.undo_button.setEnabled(True)
+
+    def undo(self):
+        history = self.edit_history if self.editing else self.play_history
+        if not history:
+            return
+        self.version += 1
+        self.board = history.pop()
+        if not self.editing:
+            # Each snapshot precedes one red move, even if black is still thinking.
+            del self.moves[2 * len(history):]
+            self.red = True
+            self.hint.setText('红方提示')
+            self.hint.setEnabled(True)
+        self.clear_selection()
+        self.display.update_arrow('', True)
+        self.undo_button.setEnabled(bool(history))
+        self.status.setText('已撤销上一次摆局操作' if self.editing else '已回到红方落子前，可以换招')
 
     def clear(self):
+        if not any(piece != '-' for row in self.board for piece in row):
+            return
+        self.remember(self.edit_history)
         self.board = [['-'] * 9 for _ in range(10)]
-        self.display.update_board(self.board)
+        self.clear_selection()
+
+    def erase_square(self, row, col):
+        if self.editing and self.board[row][col] != '-':
+            self.remember(self.edit_history)
+            self.board[row][col] = '-'
+            self.clear_selection()
 
     def click_square(self, row, col):
         if self.editing:
-            self.board[row][col] = self.palette.currentData()
-            self.display.update_board(self.board)
+            tool = self.tools.checkedButton().property('piece')
+            if tool == 'move':
+                if self.selected is None:
+                    if self.board[row][col] != '-':
+                        self.selected = row, col
+                        self.display.update_board(self.board, {'from_pos': self.selected, 'to_pos': self.selected})
+                    return
+                if self.selected == (row, col):
+                    self.clear_selection()
+                    return
+                r, c = self.selected
+                self.remember(self.edit_history)
+                self.board[row][col], self.board[r][c] = self.board[r][c], '-'
+            elif self.board[row][col] != tool:
+                self.remember(self.edit_history)
+                self.board[row][col] = tool
+            self.clear_selection()
         elif self.red:
             if self.board[row][col].isupper():
                 self.selected = row, col
@@ -109,6 +189,7 @@ class StudyDialog(QDialog):
                 if after is None:
                     self.status.setText('这步不合法，请重新选择落点')
                     return
+                self.remember(self.play_history)
                 self.moves.append(convert_coords_to_move(self.selected, dst, True))
                 self.board = after
                 self.red = False

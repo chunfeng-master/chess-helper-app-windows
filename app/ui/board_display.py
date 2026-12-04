@@ -51,6 +51,7 @@ def skin_background(index):
 
 class BoardCanvas(QLabel):
     square_clicked = Signal(int, int)
+    square_right_clicked = Signal(int, int)
     """
     负责具体棋盘内容绘制的画布组件
     (原 BoardDisplay 的核心逻辑)
@@ -337,12 +338,13 @@ class BoardCanvas(QLabel):
             painter.restore()
             
     def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton and hasattr(self, 'grid_geometry'):
+        if event.button() in (Qt.LeftButton, Qt.RightButton) and hasattr(self, 'grid_geometry'):
             x, y, dx, dy = self.grid_geometry
             col = round((event.position().x() - x) / dx)
             row = round((event.position().y() - y) / dy)
             if 0 <= col < 9 and 0 <= row < 10:
-                self.square_clicked.emit(row, col)
+                signal = self.square_clicked if event.button() == Qt.LeftButton else self.square_right_clicked
+                signal.emit(row, col)
         super().mousePressEvent(event)
 
     def update_arrow(self, move, is_red):
