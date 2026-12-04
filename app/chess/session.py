@@ -1,5 +1,6 @@
 """Temporal board/turn state. A static endgame does not reveal whose turn it is."""
 from dataclasses import dataclass
+import time
 
 from app.chess.checker import PositionChecker
 
@@ -17,6 +18,8 @@ class BoardSession:
     def __init__(self):
         self.board = None
         self.candidate = None
+        self.candidate_seen_at = None
+        self.position_seen_at = None
         self.frames = 0
         self.invalid_frames = 0
         self.ready = False
@@ -63,6 +66,7 @@ class BoardSession:
             self.frames += 1
         else:
             self.candidate = [row[:] for row in board]
+            self.candidate_seen_at = time.monotonic()
             self.frames = 1
         was_ready = self.ready
         if self.board != board or self.invalid_frames:
@@ -128,6 +132,7 @@ class BoardSession:
         checker.is_red = validator.is_red
         if changed:
             checker.force_sync_board(board)
+            self.position_seen_at = self.candidate_seen_at
             self.position_number += 1
         checker.in_settlement_screen = False
         if changed:

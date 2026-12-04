@@ -12,6 +12,28 @@ from app.tools.log_config import get_logger
 
 logger = get_logger(__name__)
 
+def thinking_seconds(lines):
+    """Estimate difficulty from changes of first choice across search depths."""
+    choices = {}
+    for line in lines:
+        fields = line.split()
+        if fields[:1] != ['info'] or 'pv' not in fields or 'depth' not in fields:
+            continue
+        try:
+            if 'multipv' in fields and fields[fields.index('multipv') + 1] != '1':
+                continue
+            depth = int(fields[fields.index('depth') + 1])
+            choices[depth] = fields[fields.index('pv') + 1]
+        except (IndexError, ValueError):
+            continue
+    if len(choices) < 2:
+        return 2.0
+    depths = sorted(choices)
+    # A reversal near the final depth carries more weight than an early one.
+    instability = sum(0.5 + depth / max(1, depths[-1])
+                      for prev, depth in zip(depths, depths[1:]) if choices[prev] != choices[depth])
+    return 1.0 + min(2.0, instability)
+
 class ChessEngine:
     """中国象棋引擎类，封装了与Pikafish引擎的交互"""
     
@@ -233,7 +255,7 @@ class ChessEngine:
         self._send_command(f"{prefix} {param} {value}")
         return self._read_output_with_timeout(30, is_current, ponder_hit)
 
-    def get_bestmove(self, fen: str, side: bool, display_callback: Optional[Callable] = None, *, use_startpos: bool = True, is_newgame: bool = False, moves: Optional[str] = None, multipv: int = 1, is_current=None, ponder_hit=None, on_prediction=None) -> Tuple[str, str, List[str]]:
+    def get_bestmove(self, fen: str, side: bool, display_callback: Optional[Callable] = None, *, use_startpos: bool = True, is_newgame: bool = False, moves: Optional[str] = None, multipv: int = 1, is_current=None, ponder_hit=None, on_prediction=None, on_thinking_time=None) -> Tuple[str, str, List[str]]:
         """获取最佳走法
         Returns:
             (best_move, fen_string, pvs_list)
@@ -275,6 +297,8 @@ class ChessEngine:
 
             self._position(fen_string, use_startpos=use_startpos, moves=moves)
             lines, best_move, pvs = self._go(param, value, is_current, ponder_hit)
+            if on_thinking_time:
+                on_thinking_time(thinking_seconds(lines))
 
             # 恢复 MultiPV 为 1 (以免影响后续正常思考)
             if multipv > 1:

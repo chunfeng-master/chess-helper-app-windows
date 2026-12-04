@@ -12,11 +12,21 @@ from PySide6.QtWidgets import QApplication
 
 from app.chess.autoplay import AutoPlayer
 from app.chess.checker import PositionChecker
+from app.chess.engine import thinking_seconds
 from app.chess.play import legal_result, move_squares, setup_error
 from app.ui.study import StudyDialog
 
 
 class PlayTests(unittest.TestCase):
+    def test_autoplay_difficulty_uses_search_stability(self):
+        def delay(moves):
+            return thinking_seconds([f'info depth {i} multipv 1 pv {move}'
+                                     for i, move in enumerate(moves, 1)])
+        self.assertEqual(delay([]), 2)
+        self.assertEqual(delay(['a3a4'] * 5), 1)
+        self.assertLess(delay(['a3a4'] + ['c3c4'] * 4), delay(['a3a4'] * 4 + ['c3c4']))
+        self.assertEqual(delay(['a3a4', 'c3c4'] * 3), 3)
+
     def test_setup_limits_and_move_retry(self):
         app = QApplication.instance() or QApplication([])
         with patch('app.ui.study.ChessEngine'):
@@ -118,7 +128,7 @@ class PlayTests(unittest.TestCase):
         board = PositionChecker.START_RED
         image = np.full((540, 480, 4), 127, np.uint8)
         shot = SimpleNamespace(left=10, top=20, width=480, height=540, bgra=image.tobytes())
-        session = SimpleNamespace(board=board, position_number=1, capture=shot, ready=True, our_turn=True)
+        session = SimpleNamespace(board=board, position_number=1, position_seen_at=99, capture=shot, ready=True, our_turn=True)
         centers = [[(40+90*c, 45+90*r) for c in range(9)] for r in range(10)]
         report = dict(grid_supported=True, board=board, centers=centers)
         ctx = SimpleNamespace(session=session, analysis_token=2, pipeline_lock=threading.Lock(),
@@ -130,18 +140,21 @@ class PlayTests(unittest.TestCase):
                 patch.object(win32api, 'SetCursorPos') as cursor, patch.object(win32api, 'mouse_event') as click, \
                 patch('app.chess.autoplay.mss.mss') as grabber, \
                 patch('app.chess.autoplay.time.monotonic') as clock, \
-                patch('app.chess.autoplay.random.uniform', return_value=2) as delay:
+                patch('app.chess.autoplay.random.uniform', return_value=0.4) as delay:
             grabber.return_value.__enter__.return_value.grab.return_value = shot
             player = AutoPlayer()
             def advance():
-                return player.advance(ctx, 2, 'a3a4', True, ['JJ象棋'])
+                return player.advance(ctx, 2, 'a3a4', True, 2, ['JJ象棋'])
             clock.return_value = 100
             self.assertTrue(advance())
-            delay.assert_called_once_with(1, 3)
-            clock.return_value = 101.99
+            self.assertEqual(click.call_count, 0)
+            clock.return_value = 101
+            self.assertTrue(advance())
+            delay.assert_called_once_with(0.4, 0.8)
+            clock.return_value = 101.39
             self.assertTrue(advance())
             self.assertEqual(click.call_count, 2)
-            clock.return_value = 102
+            clock.return_value = 101.4
             self.assertFalse(advance())
             self.assertEqual([c.args[0] for c in cursor.call_args_list], [(34,371), (34,317)])
             self.assertFalse(advance())

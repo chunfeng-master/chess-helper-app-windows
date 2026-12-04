@@ -146,7 +146,7 @@ class MainWindow(QMainWindow):
         self.turn_menu.addAction("现在对方走棋", lambda: self.on_confirm_turn(False))
         self.turn_menu.addSeparator()
         self.turn_menu.addAction("学棋 · 摆局与对练", self.open_study)
-        self.auto_action = self.turn_menu.addAction("自动行棋（选子后随机等待 1–3 秒）")
+        self.auto_action = self.turn_menu.addAction("自动行棋（按难度思考后选子）")
         self.auto_action.setCheckable(True)
         self.auto_action.setEnabled(sys.platform == 'win32')
         self.auto_action.toggled.connect(self.auto_toggled)
@@ -555,7 +555,8 @@ class MainWindow(QMainWindow):
                 elif result.type == MessageType.MOVE_CODE:
                     # 更新着法箭头
                     self.board_display.update_arrow(result.content, result.kwargs['is_red'])
-                    self.latest_recommendation = (token, result.content, result.kwargs['is_red']) if result.content else None
+                    self.latest_recommendation = (token, result.content, result.kwargs['is_red'],
+                                                  result.kwargs.get('thinking', 2.0)) if result.content else None
                     if self.auto_action.isChecked():
                         self.pending_auto = self.latest_recommendation
                 elif result.type == MessageType.MOVE_TEXT:
@@ -588,7 +589,7 @@ class MainWindow(QMainWindow):
         self.auto_player.selected = None
         if enabled:
             self.auto_timer.start(75)
-            self.update_text("自动行棋已开启，请切回游戏窗口。选子后随机等待 1–3 秒落子。", MessageType.STATUS)
+            self.update_text("自动行棋已开启，请切回游戏窗口。按难度思考 1–3 秒，选子后至少等 0.4 秒落子。", MessageType.STATUS)
             self.pending_auto = self.latest_recommendation
         else:
             self.auto_timer.stop()

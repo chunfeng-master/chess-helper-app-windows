@@ -27,7 +27,7 @@ class AutoPlayer:
         self.last_played = None
         self.selected = None
 
-    def advance(self, ctx, token, move, red_bottom, titles):
+    def advance(self, ctx, token, move, red_bottom, thinking, titles):
         """Return True while the same recommendation needs another timer tick."""
         import win32api
         import win32con
@@ -47,6 +47,8 @@ class AutoPlayer:
                 self.selected = selected = None
             if selected is None and key == self.last_played:
                 return False
+            if selected is None and time.monotonic() < session.position_seen_at + thinking:
+                return True
             handle = win32gui.GetForegroundWindow()
             if not handle or win32gui.GetWindowText(handle) not in titles or (selected and handle != selected.handle):
                 self.selected = None
@@ -97,5 +99,5 @@ class AutoPlayer:
                 return False
             self.last_played = key
             self.selected = SelectedMove(token, move, red_bottom, handle, points, bounds,
-                                         time.monotonic() + random.uniform(1, 3))
+                                         time.monotonic() + random.uniform(0.4, 0.8))
             return True

@@ -215,9 +215,11 @@ class ChessProcess:
         def analyze():
             try:
                 prediction = []
+                timing = []
                 move, _, pvs = self.engine.get_bestmove(
                     fen, side, callback, use_startpos=False, moves=moves,
-                    multipv=2 if alternative else 1, is_current=current, on_prediction=prediction.append)
+                    multipv=2 if alternative else 1, is_current=current, on_prediction=prediction.append,
+                    on_thinking_time=timing.append)
                 with self.context.pipeline_lock:
                     if not current():
                         return
@@ -232,7 +234,7 @@ class ChessProcess:
                         self.publish(MessageType.STATUS, "引擎着法与当前棋盘不符，请刷新识别")
                         return
                     self.publish(MessageType.MOVE_TEXT, text)
-                    self.publish(MessageType.MOVE_CODE, move, is_red=is_red)
+                    self.publish(MessageType.MOVE_CODE, move, is_red=is_red, thinking=timing[0] if timing else 2.0)
                     self.publish(MessageType.STATUS, "推荐走法：")
                     if prediction and not alternative:
                         self._start_ponder(session, fen, side, move, prediction[0])
@@ -255,10 +257,12 @@ class ChessProcess:
 
         def ponder():
             prediction = []
+            timing = []
             try:
                 following, _, _ = self.engine.get_bestmove(
                     fen, side, use_startpos=False, moves=' '.join(expected),
-                    ponder_hit=search.hit, on_prediction=prediction.append, is_current=current)
+                    ponder_hit=search.hit, on_prediction=prediction.append, is_current=current,
+                    on_thinking_time=timing.append)
             except Exception:
                 logger.exception("后台预判中断")
                 following = None
@@ -276,7 +280,7 @@ class ChessProcess:
                     self._request_analysis()
                     return
                 self.publish(MessageType.MOVE_TEXT, text)
-                self.publish(MessageType.MOVE_CODE, following, is_red=self.checker.is_red)
+                self.publish(MessageType.MOVE_CODE, following, is_red=self.checker.is_red, thinking=timing[0] if timing else 2.0)
                 self.publish(MessageType.STATUS, "预判命中，推荐走法：")
                 if prediction:
                     self._start_ponder(session, fen, side, following, prediction[0])
