@@ -65,8 +65,10 @@ class ChessProcess:
         else:
             selection = session.autoplay_selection
             if selection and session.ready and selection.token == self.context.analysis_token:
-                if (time.monotonic() <= selection.due + 1 and session.capture is not None
-                        and selection.matches_frame(session.capture, frame)):
+                now = time.monotonic()
+                if (now < selection.due or
+                        (now <= selection.due + 1 and session.capture is not None
+                         and selection.matches_frame(session.capture, frame))):
                     return BoardAnalysisState(Observation(True, reason=session.turn_text()), capture_time)
                 session.autoplay_selection = None
             coords = self.context.board_coords

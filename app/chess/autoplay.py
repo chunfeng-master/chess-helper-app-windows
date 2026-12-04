@@ -40,18 +40,33 @@ def board_image_matches(capture, now, selected_center=None, cell_size=0):
         rows = slice(max(0, y-inner), y+inner+1)
         cols = slice(max(0, x-inner), x+inner+1)
         core = difference[rows, cols]
-        lift = 0
+        sprite_x, sprite_y = x, y
+        sprite_radius = radius
         if core.size and core.mean(axis=(0, 1)).max() > 8:
             template = before[rows, cols]
-            top = max(0, rows.start - round(cell_size * .40))
-            search = now[top:rows.stop, cols]
             if template.std(axis=(0, 1)).max() < 8:
                 return False
-            scores = cv2.matchTemplate(search, template, cv2.TM_CCOEFF_NORMED)
-            if scores.max() < .83:
+            # Away-side skins can raise AND enlarge the piece. Match the glyph,
+            # then exclude only its observed footprint, including any overlap.
+            left = max(0, x - round(.58 * cell_size))
+            top = max(0, y - round(1.35 * cell_size))
+            search = now[top:y+round(.48*cell_size)+1, left:x+round(.58*cell_size)+1]
+            best_score = -1.
+            for scale in (1., 1.12, 1.25, 1.4, 1.55, 1.7):
+                glyph = cv2.resize(template, None, fx=scale, fy=scale)
+                h, w = glyph.shape[:2]
+                if h > search.shape[0] or w > search.shape[1]:
+                    continue
+                scores = cv2.matchTemplate(search, glyph, cv2.TM_CCOEFF_NORMED)
+                _, score, _, (dx, dy) = cv2.minMaxLoc(scores)
+                if score > best_score:
+                    best_score = score
+                    sprite_x, sprite_y = left + dx + w//2, top + dy + h//2
+                    sprite_radius = round(radius * scale)
+            if best_score < .79:
                 return False
-            lift = rows.start - top - int(scores[:, 0].argmax())
-        difference[max(0, y-radius-lift):y+radius+1, max(0, x-radius):x+radius+1] = 0
+        difference[max(0, y-radius):y+radius+1, max(0, x-radius):x+radius+1] = 0
+        cv2.circle(difference, (sprite_x, sprite_y), sprite_radius + 2, (0, 0, 0), -1)
     return np.max(cv2.resize(difference, (18, 20), interpolation=cv2.INTER_AREA)) <= 8
 
 

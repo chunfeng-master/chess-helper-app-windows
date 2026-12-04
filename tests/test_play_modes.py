@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import numpy as np
+import cv2
 from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication
 
@@ -38,6 +39,19 @@ class PlayTests(unittest.TestCase):
             self.assertTrue(proc._process_image(lifted).observation.accepted)
         self.assertTrue(selection.matches_frame(session.capture, lifted[:, :, :3]))
         lifted[79:94, 43:58] = 0
+        self.assertFalse(selection.matches_frame(session.capture, lifted[:, :, :3]))
+
+        # A 1.55x sprite raised almost one rank covers the neighboring piece.
+        lifted = before.copy()
+        sprite = cv2.resize(before[100:121, 40:61], (33, 33))
+        mask = np.zeros((33, 33), np.uint8)
+        cv2.circle(mask, (16,16), 16, 1, -1)
+        lifted[100:121, 40:61] = 90
+        lifted[77:110, 34:67][mask.astype(bool)] = sprite[mask.astype(bool)]
+        self.assertTrue(selection.matches_frame(session.capture, lifted[:, :, :3]))
+        with patch('app.chess.processor.time.monotonic', return_value=11.01):
+            self.assertTrue(proc._process_image(lifted).observation.accepted)
+        lifted[40:57, 92:109] = 0
         self.assertFalse(selection.matches_frame(session.capture, lifted[:, :, :3]))
 
     def test_autoplay_difficulty_uses_search_stability(self):

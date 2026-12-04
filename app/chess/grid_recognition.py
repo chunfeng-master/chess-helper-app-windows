@@ -244,6 +244,72 @@ def supported_opening(distributions):
     return None
 
 
+def opening_from_piece_rims(distributions, image, points, radius):
+    """Bootstrap a new skin from its own recognized pieces and empty intersections."""
+    for layout in (PositionChecker.START_RED, PositionChecker.START_BLACK):
+        anchors = [[], []]
+        empty_cells, weak, weak_empty = [], [], []
+        for pos, probs in distributions.items():
+            r, c = pos
+            expected = layout[r][c]
+            empty = probs.get('-', 0.) + probs.get('.', 0.)
+            if expected == '-':
+                if empty >= .75:
+                    empty_cells.append(pos)
+                elif max((v for p, v in probs.items() if p in PositionChecker.START_COUNTS), default=0.) >= .8:
+                    break
+                else:
+                    weak_empty.append(pos)
+            elif probs.get(expected, 0.) >= .75:
+                anchors[expected.isupper()].append(pos)
+            elif any(p in PositionChecker.START_COUNTS and p != expected and v >= .8
+                     for p, v in probs.items()):
+                break
+            else:
+                weak.append(pos)
+        else:
+            missing = len(weak) + len(weak_empty)
+            if min(map(len, anchors)) < 5 or not 1 <= missing <= 14:
+                continue
+            # Exclude the character and compare the rim with BOTH colored pieces
+            # and local empty backgrounds. This works before any earlier game.
+            y, x = np.ogrid[-16:16, -16:16]
+            ring = ((x+.5)**2 + (y+.5)**2)
+            mask = (ring >= 9**2) & (ring <= 15.5**2)
+
+            def rim(pos):
+                tile = centered_crop(image, *points[pos], radius)
+                pixels = cv2.resize(tile, (32, 32), interpolation=cv2.INTER_AREA)[mask]
+                bins = (pixels.astype(np.int32) // 32) @ np.array([64, 8, 1], dtype=np.int32)
+                colors = np.sqrt(np.bincount(bins, minlength=512) / len(bins)).astype(np.float32)
+                pixels = pixels.astype(np.float32)
+                pixels -= pixels.mean(axis=0)
+                flat = pixels.ravel()
+                return np.concatenate((colors * .92, flat * (.392 / max(1., np.linalg.norm(flat)))))
+
+            occupied = [np.stack([rim(pos) for pos in group]) for group in anchors]
+            backgrounds = np.stack([rim(pos) for pos in empty_cells])
+            # Also reject a displaced piece classified as empty by the model.
+            if any(np.max(backgrounds @ group.T) > .85 for group in occupied):
+                continue
+            def looks_empty(pos):
+                sample = rim(pos)
+                score = np.max(backgrounds @ sample)
+                return score >= .75 and all(score >= np.max(group @ sample) + .12 for group in occupied)
+
+            if not all(looks_empty(pos) for pos in weak_empty):
+                continue
+            for r, c in weak:
+                sample = rim((r, c))
+                scores = occupied[layout[r][c].isupper()] @ sample
+                support = np.partition(scores, -2)[-2]
+                if support < .72 or support < np.max(backgrounds @ sample) + .15:
+                    break
+            else:
+                return layout
+    return None
+
+
 class GridClassifier:
     def __init__(self):
         self.reset()
@@ -361,6 +427,8 @@ class GridClassifier:
         red_bottom = votes[0] if votes and all(v == votes[0] for v in votes) else None
         frame_reliable = not (min(visibility) < .25 and min(visibility) < max(visibility) * .32)
         opening = supported_opening(distributions) if supported and frame_reliable else None
+        if opening is None and supported and frame_reliable:
+            opening = opening_from_piece_rims(distributions, image, points, radius)
 
         def glyph(r, c):
             tile = centered_crop(image, *points[r, c], max(2, round(radius * .65)))
@@ -377,7 +445,7 @@ class GridClassifier:
         board, uncertain, cells = [['-'] * 9 for _ in range(10)], [], []
         for (r, c), probs in distributions.items():
             piece, conf, unsure = decode_square(probs, r, c, red_bottom)
-            if opening is not None and unsure:
+            if opening is not None:
                 piece, unsure = opening[r][c], False
             elif unsure and self.opening_samples and supported and frame_reliable:
                 sample = glyph(r, c)

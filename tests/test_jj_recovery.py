@@ -6,7 +6,8 @@ from unittest.mock import patch
 import cv2
 
 from app.chess.checker import PositionChecker
-from app.chess.grid_recognition import GridClassifier
+from app.chess.grid_recognition import GridClassifier, opening_from_piece_rims
+import numpy as np
 from app.chess.piece_recognizer import ChessPieceRecognizer
 
 XS = [45 + i * 89 for i in range(9)]
@@ -52,6 +53,42 @@ class JJReplayTests(unittest.TestCase):
             board, _, uncertain = GridClassifier().recognize(frame, XS, YS, self.model, 'JJ')
             self.assertFalse(uncertain)
             self.assertEqual(board, PositionChecker.START_BLACK)
+
+    def test_cold_start_with_nine_unreadable_glyphs(self):
+        frame = cv2.imread(str(Path(__file__).parent / 'fixtures/jj_start.png'))
+        classifier = GridClassifier()
+        classifier.recognize(frame, XS, YS, self.model, 'JJ')
+        image = cv2.resize(frame, (800, round(frame.shape[0]*800/frame.shape[1])),
+                           interpolation=cv2.INTER_LANCZOS4)
+        xx, yy = classifier.coords
+        radius = int(min(np.median(np.diff(xx)), np.median(np.diff(yy))) * .475)
+        probs = {pos: cached[2] for pos, cached in classifier.cache.items()}
+        for pos in [(0,0), (0,2), (0,3), (0,5), (2,1), (3,4), (6,0), (9,6), (9,7)]:
+            probs[pos] = {'-': .45, 'n': .31, 'p': .24}
+        def recognize():
+            return opening_from_piece_rims(probs, image, classifier.points, radius)
+        self.assertEqual(recognize(), PositionChecker.START_BLACK)
+        class UnfamiliarSkinModel:
+            def recognize_batch(self, tiles):
+                if len(tiles) != 180:
+                    return [None] * len(tiles)
+                results = []
+                for pos in np.ndindex(10, 9):
+                    scores = probs[pos]
+                    label = max(scores, key=scores.get)
+                    results.extend([dict(class_name=label, confidence=scores[label], probabilities=scores)] * 2)
+                return results
+
+        cold = GridClassifier()
+        board, _, uncertain = cold.recognize(frame, XS, YS, UnfamiliarSkinModel(), 'JJ')
+        self.assertFalse(uncertain)
+        self.assertEqual(board, PositionChecker.START_BLACK)
+        self.assertEqual(len(cold.opening_samples), 14)
+        # Move an unreadable piece out of its starting square.
+        x, y = classifier.points[2, 1]
+        cx, cy = classifier.points[1, 1]
+        image[y-radius:y+radius, x-radius:x+radius] = image[cy-radius:cy+radius, cx-radius:cx+radius]
+        self.assertIsNone(recognize())
 
     def test_tiny_fit_jitter_keeps_crop_geometry(self):
         frame = cv2.imread(str(Path(__file__).parent / 'fixtures/jj_selected.png'))
