@@ -136,13 +136,24 @@ class MainWindow(QMainWindow):
         self.change_move_btn.clicked.connect(self.on_change_move)
         middle_buttons_layout.addWidget(self.change_move_btn)
 
-        self.turn_btn = QPushButton("轮次")
+        self.turn_btn = QPushButton("对局")
         self.turn_btn.setFixedSize(65, 35)
         self.turn_btn.setObjectName("secondary")
         self.turn_btn.setToolTip("中残局首次识别后确认谁走；此后按实际落子自动切换")
         self.turn_menu = QMenu(self)
         self.turn_menu.addAction("现在我方走棋", lambda: self.on_confirm_turn(True))
         self.turn_menu.addAction("现在对方走棋", lambda: self.on_confirm_turn(False))
+        self.turn_menu.addSeparator()
+        self.turn_menu.addAction("学棋 · 摆局与对练", self.open_study)
+        self.auto_action = self.turn_menu.addAction("自动行棋（前台游戏窗口）")
+        self.auto_action.setCheckable(True)
+        self.auto_action.setEnabled(sys.platform == 'win32')
+        self.auto_action.toggled.connect(self.auto_toggled)
+        self.pending_auto = None
+        self.latest_recommendation = None
+        self.last_played = None
+        self.auto_timer = QTimer(self)
+        self.auto_timer.timeout.connect(self.try_auto_move)
         self.turn_btn.setMenu(self.turn_menu)
         middle_buttons_layout.addWidget(self.turn_btn)
         
@@ -450,6 +461,8 @@ class MainWindow(QMainWindow):
         if self.is_stopping: 
             return
         self.is_stopping = True
+        self.latest_recommendation = None
+        self.auto_action.setChecked(False)
         # 立即更新UI状态
         self.is_running = False
         context.analysis_token += 1  # Immediately reject queued callbacks on the UI thread.
@@ -541,6 +554,9 @@ class MainWindow(QMainWindow):
                 elif result.type == MessageType.MOVE_CODE:
                     # 更新着法箭头
                     self.board_display.update_arrow(result.content, result.kwargs['is_red'])
+                    self.latest_recommendation = (token, result.content, result.kwargs['is_red']) if result.content else None
+                    if self.auto_action.isChecked():
+                        self.pending_auto = self.latest_recommendation
                 elif result.type == MessageType.MOVE_TEXT:
                     # 显示着法文本
                     self.update_text(result.content, result.type)
@@ -555,6 +571,39 @@ class MainWindow(QMainWindow):
                     self.board_display.clear_board()
                     self.update_text(result.content, MessageType.STATUS)
     
+    def open_study(self):
+        from app.ui.study import StudyDialog
+        self.auto_action.setChecked(False)
+        if self.manual_positioner.is_positioning:
+            self.manual_positioner.cancel_positioning()
+        if self.is_running:
+            self.on_stop()
+        dialog = StudyDialog(self)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def auto_toggled(self, enabled):
+        self.pending_auto = None
+        if enabled:
+            self.auto_timer.start(75)
+            self.update_text("自动行棋已开启，请切回游戏窗口", MessageType.STATUS)
+            self.pending_auto = self.latest_recommendation
+        else:
+            self.auto_timer.stop()
+
+    def try_auto_move(self):
+        if self.pending_auto is None or not self.is_running:
+            return
+        from app.chess.autoplay import play_recommendation
+        try:
+            self.last_played, retry = play_recommendation(
+                context, *self.pending_auto, self.last_played, self.platform_detector.game_titles[context.platform])
+            if not retry:
+                self.pending_auto = None
+        except Exception as exc:
+            self.auto_action.setChecked(False)
+            self.update_text(f"自动行棋已暂停：{exc}", MessageType.ERROR)
+
     def close_queue(self):
         """销毁截图线程"""
         if self.capture_manager is not None:

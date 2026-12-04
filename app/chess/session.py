@@ -31,6 +31,8 @@ class BoardSession:
         # never permission to analyze an unseen/new position.
         self.pending_turn = None
         self.ponder = None
+        self.position_number = 0
+        self.capture = None
 
     def invalidate(self, reason):
         self.candidate = None
@@ -126,6 +128,7 @@ class BoardSession:
         checker.is_red = validator.is_red
         if changed:
             checker.force_sync_board(board)
+            self.position_number += 1
         checker.in_settlement_screen = False
         if changed:
             self.analysis_requested = False
@@ -133,5 +136,5 @@ class BoardSession:
 
     def turn_text(self):
         if self.our_turn is None:
-            return "棋盘已识别，请用「轮次」确认谁走"
+            return "棋盘已识别，请在「对局」中确认谁走"
         return "轮到我方走棋" if self.our_turn else "轮到对方走棋，等待对方落子"

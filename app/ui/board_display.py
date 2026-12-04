@@ -1,6 +1,6 @@
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QFrame, QStackedLayout
 from PySide6.QtGui import QPixmap, QPainter, QPen, QColor, QPolygonF, QTransform, QPainterPath, QLinearGradient, QFont
-from PySide6.QtCore import Qt, QRect, QPointF, QTimer, QSize
+from PySide6.QtCore import Qt, QRect, QPointF, QTimer, QSize, Signal
 from app.tools.utils import resource_path
 from app.chess.context import context
 import os
@@ -50,6 +50,7 @@ def skin_background(index):
 
 
 class BoardCanvas(QLabel):
+    square_clicked = Signal(int, int)
     """
     负责具体棋盘内容绘制的画布组件
     (原 BoardDisplay 的核心逻辑)
@@ -175,6 +176,7 @@ class BoardCanvas(QLabel):
         cell_height = scaled_board.height() / height_units
         inner_left = x + self.border_ratio_x * cell_width
         inner_top = y + self.border_ratio_y * cell_height
+        self.grid_geometry = inner_left, inner_top, cell_width, cell_height
 
         painter.setPen(QPen(QColor("#e9a23b"), 2, Qt.DashLine))
         for row, col in self.uncertain:
@@ -334,6 +336,15 @@ class BoardCanvas(QLabel):
             painter.drawPixmap(int(border_x), int(border_y), scaled_border)
             painter.restore()
             
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton and hasattr(self, 'grid_geometry'):
+            x, y, dx, dy = self.grid_geometry
+            col = round((event.position().x() - x) / dx)
+            row = round((event.position().y() - y) / dy)
+            if 0 <= col < 9 and 0 <= row < 10:
+                self.square_clicked.emit(row, col)
+        super().mousePressEvent(event)
+
     def update_arrow(self, move, is_red):
         self.move_arrow = None
         if not move or len(move) != 4:

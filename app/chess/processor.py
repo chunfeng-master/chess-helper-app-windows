@@ -81,6 +81,8 @@ class ChessProcess:
                         preview[row][col] = '-'
             else:
                 observation = session.observe(board, self.checker)
+                if observation.accepted and hasattr(img, 'left'):
+                    session.capture = img
         return BoardAnalysisState(observation, capture_time, preview, uncertain_positions)
 
     def _clear_advice(self):
