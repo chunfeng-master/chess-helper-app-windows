@@ -17,6 +17,7 @@ from app.chess.history import MoveHistory
 from app.chess.message import Message, MessageType
 from app.chess.message_bus import message_bus
 from app.chess.context import context
+from app.chess.autoplay import AutoPlayer
 from app.ui.board_display import BoardDisplay, SKIN_NAMES
 from app.chess.processor import ChessProcess
 from app.themes.theme_manager import ThemeManager
@@ -145,13 +146,13 @@ class MainWindow(QMainWindow):
         self.turn_menu.addAction("现在对方走棋", lambda: self.on_confirm_turn(False))
         self.turn_menu.addSeparator()
         self.turn_menu.addAction("学棋 · 摆局与对练", self.open_study)
-        self.auto_action = self.turn_menu.addAction("自动行棋（前台游戏窗口）")
+        self.auto_action = self.turn_menu.addAction("自动行棋（选子后随机等待 1–3 秒）")
         self.auto_action.setCheckable(True)
         self.auto_action.setEnabled(sys.platform == 'win32')
         self.auto_action.toggled.connect(self.auto_toggled)
         self.pending_auto = None
         self.latest_recommendation = None
-        self.last_played = None
+        self.auto_player = AutoPlayer()
         self.auto_timer = QTimer(self)
         self.auto_timer.timeout.connect(self.try_auto_move)
         self.turn_btn.setMenu(self.turn_menu)
@@ -584,20 +585,21 @@ class MainWindow(QMainWindow):
 
     def auto_toggled(self, enabled):
         self.pending_auto = None
+        self.auto_player.selected = None
         if enabled:
             self.auto_timer.start(75)
-            self.update_text("自动行棋已开启，请切回游戏窗口", MessageType.STATUS)
+            self.update_text("自动行棋已开启，请切回游戏窗口。选子后随机等待 1–3 秒落子。", MessageType.STATUS)
             self.pending_auto = self.latest_recommendation
         else:
             self.auto_timer.stop()
 
     def try_auto_move(self):
         if self.pending_auto is None or not self.is_running:
+            self.auto_player.selected = None
             return
-        from app.chess.autoplay import play_recommendation
         try:
-            self.last_played, retry = play_recommendation(
-                context, *self.pending_auto, self.last_played, self.platform_detector.game_titles[context.platform])
+            retry = self.auto_player.advance(
+                context, *self.pending_auto, self.platform_detector.game_titles[context.platform])
             if not retry:
                 self.pending_auto = None
         except Exception as exc:

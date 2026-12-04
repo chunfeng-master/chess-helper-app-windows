@@ -10,7 +10,7 @@ import numpy as np
 from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication
 
-from app.chess.autoplay import play_recommendation
+from app.chess.autoplay import AutoPlayer
 from app.chess.checker import PositionChecker
 from app.chess.play import legal_result, move_squares, setup_error
 from app.ui.study import StudyDialog
@@ -128,12 +128,36 @@ class PlayTests(unittest.TestCase):
                 patch.object(win32gui, 'GetWindowText', return_value='JJ象棋'), \
                 patch.object(win32gui, 'WindowFromPoint', return_value=42), \
                 patch.object(win32api, 'SetCursorPos') as cursor, patch.object(win32api, 'mouse_event') as click, \
-                patch('app.chess.autoplay.mss.mss') as grabber:
+                patch('app.chess.autoplay.mss.mss') as grabber, \
+                patch('app.chess.autoplay.time.monotonic') as clock, \
+                patch('app.chess.autoplay.random.uniform', return_value=2) as delay:
             grabber.return_value.__enter__.return_value.grab.return_value = shot
-            key, retry = play_recommendation(ctx, 2, 'a3a4', True, None, ['JJ象棋'])
-            self.assertFalse(retry)
+            player = AutoPlayer()
+            def advance():
+                return player.advance(ctx, 2, 'a3a4', True, ['JJ象棋'])
+            clock.return_value = 100
+            self.assertTrue(advance())
+            delay.assert_called_once_with(1, 3)
+            clock.return_value = 101.99
+            self.assertTrue(advance())
+            self.assertEqual(click.call_count, 2)
+            clock.return_value = 102
+            self.assertFalse(advance())
             self.assertEqual([c.args[0] for c in cursor.call_args_list], [(34,371), (34,317)])
-            play_recommendation(ctx, 2, 'a3a4', True, key, ['JJ象棋'])
-            play_recommendation(ctx, 1, 'a3a4', True, None, ['JJ象棋'])
+            self.assertFalse(advance())
             self.assertEqual(click.call_count, 4)
+            session.position_number += 1
+            self.assertTrue(advance())
+            ctx.analysis_token += 1
+            clock.return_value = 105
+            self.assertFalse(advance())
+            self.assertEqual(click.call_count, 6)
+            ctx.analysis_token = 2
+            session.position_number += 1
+            self.assertTrue(advance())
+            with patch.object(win32gui, 'GetForegroundWindow', return_value=99):
+                self.assertFalse(advance())
+            clock.return_value = 110
+            self.assertFalse(advance())
+            self.assertEqual(click.call_count, 8)
         self.assertEqual(move_squares('a3a4', False), ((3,8), (4,8)))
