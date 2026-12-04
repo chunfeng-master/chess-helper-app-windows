@@ -45,6 +45,14 @@ class JJReplayTests(unittest.TestCase):
                     self.assertFalse(uncertain)
                     self.assertTrue(classifier.grid_supported)
 
+    def test_dim_opening_skin(self):
+        original = cv2.imread(str(Path(__file__).parent / 'fixtures/jj_start.png'))
+        for contrast, offset in ((.6, 40), (.4, 50), (.35, 25)):
+            frame = cv2.convertScaleAbs(original, alpha=contrast, beta=offset)
+            board, _, uncertain = GridClassifier().recognize(frame, XS, YS, self.model, 'JJ')
+            self.assertFalse(uncertain)
+            self.assertEqual(board, PositionChecker.START_BLACK)
+
     def test_tiny_fit_jitter_keeps_crop_geometry(self):
         frame = cv2.imread(str(Path(__file__).parent / 'fixtures/jj_selected.png'))
         classifier = GridClassifier()

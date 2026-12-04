@@ -221,6 +221,29 @@ def decode_square(probabilities, row, col, red_bottom=None):
     return ('-' if piece == '.' else piece), confidence, uncertain
 
 
+def supported_opening(distributions):
+    """Resolve ambiguous occupied squares only on a visually supported full start."""
+    for layout in (PositionChecker.START_RED, PositionChecker.START_BLACK):
+        anchors = 0
+        for (r, c), probs in distributions.items():
+            expected = layout[r][c]
+            empty = probs.get('-', 0.) + probs.get('.', 0.)
+            if expected == '-':
+                if empty < .85:
+                    break
+                continue
+            if empty > .12 or probs.get(expected, 0.) < .18:
+                break
+            piece, _, unsure = decode_square(probs, r, c, layout is PositionChecker.START_RED)
+            if not unsure and piece != expected:
+                break
+            anchors += int(probs.get(expected, 0.) >= .75)
+        else:
+            if anchors >= 16:
+                return layout
+    return None
+
+
 class GridClassifier:
     def __init__(self):
         self.reset()
@@ -232,6 +255,7 @@ class GridClassifier:
         self.points = None
         self.grid_supported = False
         self.last_report = {}
+        self.opening_samples = {}
 
     def recognize(self, frame, xs, ys, model, platform, corners=None):
         raw = screenshot_to_bgr(frame)
@@ -297,15 +321,23 @@ class GridClassifier:
         refined = 0
         # JJ selection rings/shadows also affect full-size boards. Keep the
         # same strict multi-crop agreement, not a lower confidence threshold.
-        if (raw.shape[1] < 360 or platform == 'JJ') and 0 < len(retry_positions) <= 16:
+        if retry_positions and (supported or len(retry_positions) <= 16):
             retry_crops = []
             offset = max(2, round(radius * .08))
             offsets = ((0, 0), (-offset, 0), (offset, 0), (0, -offset), (0, offset))
             for r, c, _ in retry_positions:
-                retry_crops.extend(centered_crop(image, points[r, c, 0] + dx, points[r, c, 1] + dy,
-                                                 max(2, round(radius * .85)))
-                                   for dx, dy in offsets)
-            retries = model.recognize_batch(retry_crops)
+                for dx, dy in offsets:
+                    tile = centered_crop(image, points[r, c, 0] + dx, points[r, c, 1] + dy,
+                                         max(2, round(radius * .85)))
+                    # Stretch luminance on two views of dim/low-contrast skins.
+                    if dy:
+                        lab = cv2.cvtColor(tile, cv2.COLOR_BGR2LAB)
+                        lab[:, :, 0] = cv2.normalize(lab[:, :, 0], None, 20, 235, cv2.NORM_MINMAX)
+                        tile = cv2.cvtColor(lab, cv2.COLOR_LAB2BGR)
+                    retry_crops.append(tile)
+            retries = []
+            for start in range(0, len(retry_crops), 80):
+                retries.extend(model.recognize_batch(retry_crops[start:start + 80]))
             for i, (r, c, digest) in enumerate(retry_positions):
                 votes = [distribution(result) for result in retries[i*5:i*5+5]]
                 if len(votes) != 5 or not all(votes):
@@ -327,9 +359,35 @@ class GridClassifier:
                 if probs.get(piece, 0.) > .75 and 3 <= c <= 5 and (r <= 2 or r >= 7):
                     votes.append((piece == 'k') == (r <= 2))
         red_bottom = votes[0] if votes and all(v == votes[0] for v in votes) else None
+        frame_reliable = not (min(visibility) < .25 and min(visibility) < max(visibility) * .32)
+        opening = supported_opening(distributions) if supported and frame_reliable else None
+
+        def glyph(r, c):
+            tile = centered_crop(image, *points[r, c], max(2, round(radius * .65)))
+            sample = cv2.resize(tile, (20, 20), interpolation=cv2.INTER_AREA).astype(np.float32).ravel()
+            sample -= sample.mean()
+            return sample / max(1., np.linalg.norm(sample))
+
+        if opening is not None:
+            self.opening_samples = {}
+            for (r, c) in distributions:
+                label = opening[r][c]
+                if label != '-':
+                    self.opening_samples.setdefault(label, []).append(glyph(r, c))
         board, uncertain, cells = [['-'] * 9 for _ in range(10)], [], []
         for (r, c), probs in distributions.items():
             piece, conf, unsure = decode_square(probs, r, c, red_bottom)
+            if opening is not None and unsure:
+                piece, unsure = opening[r][c], False
+            elif unsure and self.opening_samples and supported and frame_reliable:
+                sample = glyph(r, c)
+                matches = sorted(((max(float(ref @ sample) for ref in refs), label)
+                                  for label, refs in self.opening_samples.items()), reverse=True)
+                score, label = matches[0]
+                if (score >= .96 and score - matches[1][0] >= .04
+                        and any(PositionChecker.is_position_valid(label, c, r, side)
+                                for side in ((True, False) if red_bottom is None else (red_bottom,)))):
+                    piece, conf, unsure = label, score, False
             board[r][c] = piece
             if unsure:
                 uncertain.append((r, c, piece, conf))
@@ -337,7 +395,6 @@ class GridClassifier:
                           'uncertain': unsure, 'candidates': sorted(probs.items(), key=lambda p: -p[1])[:3]})
         # A panel can confidently classify as empty. Only reject strong LOCAL
         # asymmetry; uniformly faint skins are not automatically called occluded.
-        frame_reliable = not (min(visibility) < .25 and min(visibility) < max(visibility) * .32)
         if not frame_reliable:
             uncertain.append((-1, -1, '?', 0.))
         self.last_report = {'x': xx, 'y': yy, 'grid_supported': supported,

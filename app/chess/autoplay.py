@@ -20,20 +20,38 @@ class SelectedMove:
     points: tuple
     region: tuple
     due: float
+    cell_size: float
+
+    def matches_frame(self, capture, now):
+        center = self.points[0][0] - capture.left, self.points[0][1] - capture.top
+        return board_image_matches(capture, now, center, self.cell_size)
 
 
 def board_image_matches(capture, now, selected_center=None, cell_size=0):
-    difference = cv2.absdiff(screenshot_to_bgr(capture), now)
+    before = screenshot_to_bgr(capture)
+    if before.shape != now.shape:
+        return False
+    difference = cv2.absdiff(before, now)
     if selected_center is not None:
-        # A selection border can occupy the outer part of the source square.
-        # Keep its central glyph, the destination and every other square checked.
+        # Match the glyph at its new height before excluding the lifted sprite.
         x, y = selected_center
         radius = round(cell_size * .52)
         inner = max(2, round(cell_size * .20))
-        core = difference[max(0, y-inner):y+inner+1, max(0, x-inner):x+inner+1]
+        rows = slice(max(0, y-inner), y+inner+1)
+        cols = slice(max(0, x-inner), x+inner+1)
+        core = difference[rows, cols]
+        lift = 0
         if core.size and core.mean(axis=(0, 1)).max() > 8:
-            return False
-        difference[max(0, y-radius):y+radius+1, max(0, x-radius):x+radius+1] = 0
+            template = before[rows, cols]
+            top = max(0, rows.start - round(cell_size * .40))
+            search = now[top:rows.stop, cols]
+            if template.std(axis=(0, 1)).max() < 8:
+                return False
+            scores = cv2.matchTemplate(search, template, cv2.TM_CCOEFF_NORMED)
+            if scores.max() < .83:
+                return False
+            lift = rows.start - top - int(scores[:, 0].argmax())
+        difference[max(0, y-radius-lift):y+radius+1, max(0, x-radius):x+radius+1] = 0
     return np.max(cv2.resize(difference, (18, 20), interpolation=cv2.INTER_AREA)) <= 8
 
 
@@ -121,8 +139,10 @@ class AutoPlayer:
             win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0)
             if selected:
                 self.notice = None
+                session.autoplay_selection = None
                 return False
             self.last_played = key
             self.selected = SelectedMove(token, move, red_bottom, handle, points, bounds,
-                                         time.monotonic() + random.uniform(0.2, 0.4))
+                                         time.monotonic() + random.uniform(0.2, 0.4), cell_size)
+            session.autoplay_selection = self.selected
             return True

@@ -36,6 +36,7 @@ class BoardSession:
         self.ponder = None
         self.position_number = 0
         self.capture = None
+        self.autoplay_selection = None
 
     def invalidate(self, reason):
         self.candidate = None

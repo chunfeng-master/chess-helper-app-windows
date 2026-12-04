@@ -10,7 +10,9 @@ import numpy as np
 from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication
 
-from app.chess.autoplay import AutoPlayer
+from app.chess.autoplay import AutoPlayer, SelectedMove
+from app.chess.processor import ChessProcess
+from app.chess.session import BoardSession
 from app.chess.checker import PositionChecker
 from app.chess.engine import thinking_seconds
 from app.chess.play import legal_result, move_squares, setup_error
@@ -18,6 +20,26 @@ from app.ui.study import StudyDialog
 
 
 class PlayTests(unittest.TestCase):
+    def test_lifted_piece_preserves_position_until_destination_click(self):
+        rng = np.random.default_rng(17)
+        before = rng.integers(50, 190, (210, 180, 4), dtype=np.uint8)
+        lifted = before.copy()
+        lifted[102:119, 42:59] = 90
+        lifted[96:113, 42:59] = before[102:119, 42:59]
+        session = BoardSession()
+        session.capture = SimpleNamespace(left=0, top=0, width=180, height=210, bgra=before.tobytes())
+        session.board = PositionChecker.START_RED
+        session.our_turn = session.ready = True
+        selection = SelectedMove(5, 'a3a4', True, 42, ((50,110),(50,90)), (0,0,180,210), 11., 20)
+        session.autoplay_selection = selection
+        proc = object.__new__(ChessProcess)
+        proc.context = SimpleNamespace(session=session, analysis_token=5)
+        with patch('app.chess.processor.time.monotonic', return_value=10.9):
+            self.assertTrue(proc._process_image(lifted).observation.accepted)
+        self.assertTrue(selection.matches_frame(session.capture, lifted[:, :, :3]))
+        lifted[79:94, 43:58] = 0
+        self.assertFalse(selection.matches_frame(session.capture, lifted[:, :, :3]))
+
     def test_autoplay_difficulty_uses_search_stability(self):
         def delay(moves):
             return thinking_seconds([f'info depth {i} multipv 1 pv {move}'

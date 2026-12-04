@@ -56,6 +56,15 @@ class UiTests(unittest.TestCase):
                     '棋盘已识别，请用「轮次」确认谁走', array=board, analysis_token=context.analysis_token))
                 window.check_queue()
                 self.assertEqual(len(window.board_display.board_canvas.pieces), 15)
+                moved = [row[:] for row in board]
+                moved[1][7], moved[1][6] = '-', 'R'
+                window.ui_message_queue.put(Message(MessageType.MOVE_CODE, 'g8f8', array=moved,
+                                                    is_red=True, analysis_token=context.analysis_token))
+                window.check_queue()
+                canvas = window.board_display.board_canvas
+                self.assertIn(('R', 6, 1), canvas.pieces)
+                self.assertNotIn(('R', 7, 1), canvas.pieces)
+                self.assertEqual(canvas.move_arrow, ((1, 6), (1, 5)))
                 self.assertFalse(window.grab().isNull())
                 output = os.environ.get('CHESS_HELPER_UI_PREVIEW')
                 if output:

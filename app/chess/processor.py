@@ -2,11 +2,13 @@
 from dataclasses import dataclass
 import queue
 import threading
+import time
 
 from app.chess.context import context
 from app.chess.message import Message, MessageType
 from app.chess.message_bus import message_bus
 from app.chess.recognizer import ChessRecognizer, RecognitionErrorType
+from app.chess.session import Observation
 from app.chess.vision_guard import frame_quality, screenshot_to_bgr
 from app.tools import utils
 from app.tools.log_config import get_logger
@@ -54,12 +56,19 @@ class ChessProcess:
         session = self.context.session
         preview, uncertain_positions = None, None
         try:
-            quality, reason = frame_quality(screenshot_to_bgr(img))
+            frame = screenshot_to_bgr(img)
+            quality, reason = frame_quality(frame)
         except (ValueError, TypeError, AttributeError):
             quality, reason = False, 'format'
         if not quality:
             observation = session.invalidate("截图暂不可用，正在重试（" + reason + "）")
         else:
+            selection = session.autoplay_selection
+            if selection and session.ready and selection.token == self.context.analysis_token:
+                if (time.monotonic() <= selection.due + 1 and session.capture is not None
+                        and selection.matches_frame(session.capture, frame)):
+                    return BoardAnalysisState(Observation(True, reason=session.turn_text()), capture_time)
+                session.autoplay_selection = None
             coords = self.context.board_coords
             board, _, _, details = self.recognizer.recognize_piece_from_grid(img, coords['x'], coords['y'])
             # Whole-grid detection is for location, not an occlusion classifier.
@@ -132,7 +141,8 @@ class ChessProcess:
             self._invalidate_frame(session)
             self._clear_advice()
             self.publish(MessageType.CHANGE, observation.reason,
-                         array=session.board, step_info=observation.steps[-1] if observation.steps else {})
+                         array=session.board, board_session=session, position=session.position_number,
+                         step_info=observation.steps[-1] if observation.steps else {})
             session.last_status = observation.reason
             session.analysis_requested = False
         if observation.changed:
@@ -234,7 +244,7 @@ class ChessProcess:
                         self.publish(MessageType.STATUS, "引擎着法与当前棋盘不符，请刷新识别")
                         return
                     self.publish(MessageType.MOVE_TEXT, text)
-                    self.publish(MessageType.MOVE_CODE, move, is_red=is_red, thinking=timing[0] if timing else 2.0)
+                    self.publish(MessageType.MOVE_CODE, move, array=board, is_red=is_red, thinking=timing[0] if timing else 2.0)
                     self.publish(MessageType.STATUS, "推荐走法：")
                     if prediction and not alternative:
                         self._start_ponder(session, fen, side, move, prediction[0])
@@ -280,7 +290,7 @@ class ChessProcess:
                     self._request_analysis()
                     return
                 self.publish(MessageType.MOVE_TEXT, text)
-                self.publish(MessageType.MOVE_CODE, following, is_red=self.checker.is_red, thinking=timing[0] if timing else 2.0)
+                self.publish(MessageType.MOVE_CODE, following, array=session.board, is_red=self.checker.is_red, thinking=timing[0] if timing else 2.0)
                 self.publish(MessageType.STATUS, "预判命中，推荐走法：")
                 if prediction:
                     self._start_ponder(session, fen, side, following, prediction[0])

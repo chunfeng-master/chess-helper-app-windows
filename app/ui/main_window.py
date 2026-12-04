@@ -539,7 +539,11 @@ class MainWindow(QMainWindow):
 
             if isinstance(result, Message):
                 token = result.kwargs.get('analysis_token')
-                if token is not None and (token != context.analysis_token or not self.is_running):
+                if result.type == MessageType.CHANGE and 'board_session' in result.kwargs:
+                    if (not self.is_running or result.kwargs['board_session'] is not context.session
+                            or result.kwargs['position'] != context.session.position_number):
+                        continue
+                elif token is not None and (token != context.analysis_token or not self.is_running):
                     continue
                 if result.type == MessageType.STOP:
                     if not self.is_stopping:  # 防止手动停止与自动停止冲突
@@ -556,6 +560,8 @@ class MainWindow(QMainWindow):
                     self.board_display.update_pieces(result.kwargs['array'], uncertain=result.kwargs.get('uncertain'))
                 elif result.type == MessageType.MOVE_CODE:
                     # 更新着法箭头
+                    if result.content and 'array' in result.kwargs:
+                        self.board_display.update_pieces(result.kwargs['array'])
                     self.board_display.update_arrow(result.content, result.kwargs['is_red'])
                     self.latest_recommendation = (token, result.content, result.kwargs['is_red'],
                                                   result.kwargs.get('thinking', 2.0)) if result.content else None
