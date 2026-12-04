@@ -140,7 +140,7 @@ class PlayTests(unittest.TestCase):
                 patch.object(win32api, 'SetCursorPos') as cursor, patch.object(win32api, 'mouse_event') as click, \
                 patch('app.chess.autoplay.mss.mss') as grabber, \
                 patch('app.chess.autoplay.time.monotonic') as clock, \
-                patch('app.chess.autoplay.random.uniform', return_value=0.4) as delay:
+                patch('app.chess.autoplay.random.uniform', return_value=0.3) as delay:
             grabber.return_value.__enter__.return_value.grab.return_value = shot
             player = AutoPlayer()
             def advance():
@@ -150,15 +150,23 @@ class PlayTests(unittest.TestCase):
             self.assertEqual(click.call_count, 0)
             clock.return_value = 101
             self.assertTrue(advance())
-            delay.assert_called_once_with(0.4, 0.8)
-            clock.return_value = 101.39
+            delay.assert_called_once_with(0.2, 0.4)
+            # The screen already shows a bright selection frame, while recognition
+            # still has the capture made before the source click.
+            marked = image.copy()
+            marked[328:375, 1:48] = 255
+            marked[336:367, 9:40] = 127
+            screen = grabber.return_value.__enter__.return_value
+            screen.grab.return_value = marked
+            clock.return_value = 101.29
             self.assertTrue(advance())
             self.assertEqual(click.call_count, 2)
-            clock.return_value = 101.4
+            clock.return_value = 101.3
             self.assertFalse(advance())
             self.assertEqual([c.args[0] for c in cursor.call_args_list], [(34,371), (34,317)])
             self.assertFalse(advance())
             self.assertEqual(click.call_count, 4)
+            screen.grab.return_value = shot
             session.position_number += 1
             self.assertTrue(advance())
             ctx.analysis_token += 1
@@ -173,4 +181,16 @@ class PlayTests(unittest.TestCase):
             clock.return_value = 110
             self.assertFalse(advance())
             self.assertEqual(click.call_count, 8)
+            session.position_number += 1
+            self.assertTrue(advance())
+            clock.return_value = 110.31
+            # Extra markers at the destination must wait for recognition.
+            extras = marked.copy()
+            extras[280:310, 10:40] = 0
+            screen.grab.return_value = extras
+            self.assertTrue(advance())
+            self.assertEqual(click.call_count, 10)
+            session.capture = SimpleNamespace(**{**vars(shot), 'bgra': extras.tobytes()})
+            self.assertFalse(advance())
+            self.assertEqual(click.call_count, 12)
         self.assertEqual(move_squares('a3a4', False), ((3,8), (4,8)))

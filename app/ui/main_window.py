@@ -1,6 +1,7 @@
 import os
 import queue
 import threading
+import time
 import sys
 from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
                              QLabel, QPushButton, QApplication, QMenu, QStackedWidget)
@@ -154,6 +155,7 @@ class MainWindow(QMainWindow):
         self.latest_recommendation = None
         self.auto_player = AutoPlayer()
         self.auto_timer = QTimer(self)
+        self.auto_timer.setTimerType(Qt.PreciseTimer)
         self.auto_timer.timeout.connect(self.try_auto_move)
         self.turn_btn.setMenu(self.turn_menu)
         middle_buttons_layout.addWidget(self.turn_btn)
@@ -589,20 +591,27 @@ class MainWindow(QMainWindow):
         self.auto_player.selected = None
         if enabled:
             self.auto_timer.start(75)
-            self.update_text("自动行棋已开启，请切回游戏窗口。按难度思考 1–3 秒，选子后至少等 0.4 秒落子。", MessageType.STATUS)
+            self.update_text("自动行棋已开启，请切回游戏窗口。按难度思考 1–3 秒，选子后随机等待 0.2–0.4 秒落子。", MessageType.STATUS)
             self.pending_auto = self.latest_recommendation
         else:
             self.auto_timer.stop()
 
     def try_auto_move(self):
+        self.auto_timer.setInterval(75)
         if self.pending_auto is None or not self.is_running:
             self.auto_player.selected = None
             return
         try:
             retry = self.auto_player.advance(
                 context, *self.pending_auto, self.platform_detector.game_titles[context.platform])
+            if retry and self.auto_player.selected:
+                remaining = self.auto_player.selected.due - time.monotonic()
+                if 0 < remaining < .075:
+                    self.auto_timer.setInterval(max(1, round(remaining * 1000)))
             if not retry:
                 self.pending_auto = None
+                if self.auto_player.notice:
+                    self.update_text(self.auto_player.notice, MessageType.STATUS)
         except Exception as exc:
             self.auto_action.setChecked(False)
             self.update_text(f"自动行棋已暂停：{exc}", MessageType.ERROR)
